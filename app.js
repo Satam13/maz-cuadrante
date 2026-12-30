@@ -87,6 +87,13 @@ let view=new Date();view.setDate(1);
 function save(){try{localStorage.setItem(LS,JSON.stringify(state));}catch(e){}}
 function keyOf(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}
 function monthData(k){return state.months[k]||{days:{}};}
+function monthLoaded(k){return Object.prototype.hasOwnProperty.call(state.months,k);}
+function todayStatus(now,months){
+  const k=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+  if(!Object.prototype.hasOwnProperty.call(months,k))return{kind:'not-loaded',month:MONTHS[now.getMonth()],year:now.getFullYear()};
+  const t=months[k].days[now.getDate()];
+  return t&&t.parts&&t.parts.length?{kind:'work',parts:t.parts}:{kind:'free'};
+}
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
@@ -97,12 +104,13 @@ function restText(day,parts){
     return r?('Descanso '+p.post+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+p.post+': —';}).join(' · ');
 }
 function render(){
-  const now=new Date(),k=keyOf(now),md=monthData(k),today=md.days[now.getDate()];
+  const now=new Date(),st=todayStatus(now,state.months);
   $('today-date').textContent=fmtDay(now).toUpperCase();
-  if(today&&today.parts.length){
-    $('today-post').textContent=today.parts.map(p=>p.post).join(' + ');
-    $('today-detail').textContent=shiftText(today.parts)+' · '+restText(now.getDate(),today.parts);
-  }else{$('today-post').textContent='LIBRAS';$('today-detail').textContent='Hoy no trabajas (o aún no has cargado tu cuadrante).';}
+  if(st.kind==='work'){
+    $('today-post').textContent=st.parts.map(p=>p.post).join(' + ');
+    $('today-detail').textContent=shiftText(st.parts)+' · '+restText(now.getDate(),st.parts);
+  }else if(st.kind==='free'){$('today-post').textContent='LIBRAS';$('today-detail').textContent='Hoy no trabajas.';}
+  else{$('today-post').textContent='SIN CUADRANTE';$('today-detail').textContent='Sin cuadrante cargado para '+st.month+' '+st.year+'. Sube el PDF o la foto de ese mes para ver tu puesto de hoy.';}
   // Calendario
   const y=view.getFullYear(),m=view.getMonth(),vk=keyOf(view),vd=monthData(vk);
   $('month-title').textContent=MONTHS[m][0].toUpperCase()+MONTHS[m].slice(1)+' '+y;
@@ -117,7 +125,7 @@ function render(){
     html+='<button class="cell'+(e&&e.parts.length?' work':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
   }
   $('calendar').innerHTML=html;
-  $('month-summary').textContent=svc+' días de servicio · '+hrs+' horas';
+  $('month-summary').textContent=monthLoaded(vk)?(svc+' días de servicio · '+hrs+' horas'):('Sin cuadrante cargado para '+MONTHS[m]+' '+y);
   document.querySelectorAll('.cell[data-day]').forEach(c=>c.onclick=()=>editDay(+c.dataset.day));
 }
 let editingDay=null;
@@ -153,10 +161,11 @@ function wireEditor(){
   $('prev-month').onclick=()=>{view.setMonth(view.getMonth()-1);render();};
   $('next-month').onclick=()=>{view.setMonth(view.getMonth()+1);render();};
   $('simulate').onclick=()=>{
-    const now=new Date(),md=monthData(keyOf(now)),t=md.days[now.getDate()];
-    $('simulate-out').textContent=t&&t.parts.length?
-      '🔔 05:00 — Hoy '+shiftText(t.parts)+'. '+restText(now.getDate(),t.parts):
-      '🔔 05:00 — Hoy libras: no suena ningún aviso.';
+    const now=new Date(),st=todayStatus(now,state.months);
+    $('simulate-out').textContent=st.kind==='work'?
+      '🔔 05:00 — Hoy '+shiftText(st.parts)+'. '+restText(now.getDate(),st.parts):
+      st.kind==='free'?'🔔 05:00 — Hoy libras: no suena ningún aviso.':
+      '🔔 05:00 — Sin cuadrante cargado para '+st.month+': carga ese mes para recibir el aviso.';
   };
   $('load-example').onclick=()=>{
     const ex={1:[['SALA','06:00','18:00']],2:[['SALA','06:00','18:00']],3:[['SALA','06:00','18:00']],
@@ -242,4 +251,4 @@ document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();rend
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,restTurn,NIGHT_TABLE,DAY_TABLE};
+if(typeof module!=='undefined')module.exports={parseItems,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE};
