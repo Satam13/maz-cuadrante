@@ -25,6 +25,15 @@ button.primary{background:#d4af37;color:#111;font-weight:700;border-color:#d4af3
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.spacer{flex:1}
 .part{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}select,input{background:#0b0e14;color:#e8ecf3;border:1px solid #33415e;border-radius:8px;padding:8px}
 .review-list{max-height:300px;overflow:auto}.err{color:#ff8a8a}small{color:#9aa7bb}
+#align-wrap{position:relative;touch-action:none;user-select:none;border-radius:10px;overflow:hidden;background:#000}
+#align-img{display:block;width:100%}
+#align-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.handle{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#d4af37;border:3px solid #111;touch-action:none;cursor:grab;z-index:2}
+.align-sliders{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;margin:10px 0}
+.align-sliders input[type=range]{width:100%}
+.review-list li{margin:4px 0}.review-list input[type=time]{padding:4px;width:7.2em}
+.review-list li.invalid{outline:2px solid #ff5252;border-radius:8px;padding:2px 4px}
+#review-totals{font-weight:800;color:#d4af37}
 label.file{display:inline-block;background:#d4af37;color:#111;font-weight:700;padding:11px 16px;border-radius:10px;cursor:pointer}
 </style>
 </head>
@@ -38,6 +47,18 @@ label.file{display:inline-block;background:#d4af37;color:#111;font-weight:700;pa
 <p>Sube el <b>PDF</b> del cuadrante (lo más fiable) o una <b>foto</b>: de frente, con la tabla llenando el ancho, recta y sin reflejos. Se lee solo y te pide revisión antes de guardar. Tu cuadrante queda solo en tu móvil, sin cuentas.</p>
 <label class="file">Subir PDF o foto<input id="file-input" type="file" accept="application/pdf,image/*" hidden></label>
 <p id="import-status"></p>
+<div id="align" hidden><h3>Ajusta la rejilla sobre la foto</h3>
+<p>Arrastra las <b>esquinas doradas</b> (o la rejilla entera) hasta que cada columna caiga sobre su día y cada fila sobre su puesto: GARITA, MOSTRADOR, SALA, RONDAS. Afina con los controles si hace falta.</p>
+<div id="align-wrap"><img id="align-img" alt="Foto del cuadrante"><canvas id="align-canvas"></canvas>
+<div class="handle" data-h="nw"></div><div class="handle" data-h="ne"></div><div class="handle" data-h="sw"></div><div class="handle" data-h="se"></div></div>
+<div class="align-sliders">
+<label>← → Posición X</label><input id="align-x" type="range" min="0" max="30" step="0.05">
+<label>↑ ↓ Posición Y</label><input id="align-y" type="range" min="0" max="70" step="0.05">
+<label>↔ Ancho</label><input id="align-w" type="range" min="50" max="100" step="0.05">
+<label>↕ Alto</label><input id="align-h" type="range" min="15" max="85" step="0.05">
+<label>∠ Inclinación</label><input id="align-slope" type="range" min="-4" max="4" step="0.05">
+</div>
+<p class="row"><button class="primary" id="align-read">Leer con esta rejilla</button><button id="align-cancel">Cancelar</button></p></div>
 <div id="review" hidden><h3>Revisa lo que he leído</h3><div id="review-body"></div>
 <p class="row"><button class="primary" id="review-confirm">Guardar cuadrante</button><button id="review-cancel">Cancelar</button></p></div>
 <p class="row"><button id="load-example">Cargar mes de ejemplo</button><button id="delete-all">🗑 Borrar mi cuadrante</button></p>
