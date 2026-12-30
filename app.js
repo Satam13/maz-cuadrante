@@ -95,6 +95,89 @@ function todayStatus(now,months){
   return t&&t.parts&&t.parts.length?{kind:'work',parts:t.parts}:{kind:'free'};
 }
 
+/* ---------- Foto: detección especializada de rejilla Securitas ---------- */
+function median(a){const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
+function detectGrid(rgba,W,H){
+  const gray=new Float32Array(W*H),sat=new Float32Array(W*H);
+  for(let i=0;i<W*H;i++){const r=rgba[i*4],g=rgba[i*4+1],b=rgba[i*4+2];
+    gray[i]=0.299*r+0.587*g+0.114*b;sat[i]=(Math.max(r,g,b)>70)?Math.max(r,g,b)-Math.min(r,g,b):0;}
+  // Fondo local con blur de caja (integral) e tinta = fondo - gris
+  const II=new Float64Array((W+1)*(H+1));
+  for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){row+=gray[y*W+x];II[(y+1)*(W+1)+x+1]=II[y*(W+1)+x+1]+row;}}
+  const box=(x0,y0,x1,y1)=>{x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(W,x1);y1=Math.min(H,y1);
+    return (II[y1*(W+1)+x1]-II[y0*(W+1)+x1]-II[y1*(W+1)+x0]+II[y0*(W+1)+x0])/((x1-x0)*(y1-y0));};
+  const R=Math.max(6,Math.round(W/85)),ink0=new Float32Array(W*H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)
+    ink0[y*W+x]=Math.max(0,box(x-R,y-R,x+R,y+R)-gray[y*W+x]-8);
+  // Cabecera de días: banda con muchos píxeles saturados (verde/rojo)
+  const rp=new Float32Array(H);
+  for(let y=0;y<H;y++){let c=0;for(let x=0;x<W;x++)if(sat[y*W+x]>50)c++;rp[y]=c;}
+  let yband=-1,bestSm=-1;
+  for(let y=Math.round(H*0.15);y<H*0.65;y++){let s=0;for(let k=-7;k<=7;k++)s+=rp[y+k]||0;
+    // la cabecera tiene color repartido por todo el ancho (fines de semana)
+    let bins=0;for(let b=0;b<10;b++){let c=0;
+      for(let yy=y-10;yy<y+10;yy++)for(let xx=Math.floor(b*W/10);xx<(b+1)*W/10;xx++)if(sat[yy*W+xx]>50)c++;
+      if(c>30)bins++;}
+    if(bins>=6&&s/15>W*0.12&&s>bestSm){bestSm=s;yband=y;}}
+  if(yband<0||bestSm/15<W*0.08)return{error:'No se ve la cabecera de días de la tabla. Haz la foto de frente, con la tabla llenando el ancho y sin reflejos, o sube el PDF.'};
+  // Inclinación: mediana y de saturados por franjas x
+  const pts=[];
+  for(let x=Math.round(W*0.08);x<W*0.98;x+=Math.round(W/10)){
+    const ys=[];
+    for(let yy=yband-25;yy<yband+25;yy++)for(let xx=x;xx<Math.min(W,x+W/10);xx++)
+      if(sat[yy*W+xx]>50)ys.push(yy);
+    if(ys.length>40)pts.push([x+W/20,median(ys)]);
+  }
+  let slope=0;
+  if(pts.length>2){const mx=pts.reduce((a,p)=>a+p[0],0)/pts.length,my=pts.reduce((a,p)=>a+p[1],0)/pts.length;
+    slope=pts.reduce((a,p)=>a+(p[0]-mx)*(p[1]-my),0)/pts.reduce((a,p)=>a+(p[0]-mx)**2,0);}
+  slope=Math.max(-0.03,Math.min(0.03,slope));
+  const ink=new Float32Array(W*H),xref=W*0.137;
+  for(let x=0;x<W;x++){const sh=Math.round(slope*(x-xref));
+    for(let y=0;y<H;y++){const sy=y+sh;ink[y*W+x]=(sy>=0&&sy<H)?ink0[sy*W+x]:0;}}
+  const II2=new Float64Array((W+1)*(H+1));
+  for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){row+=ink[y*W+x];II2[(y+1)*(W+1)+x+1]=II2[y*(W+1)+x+1]+row;}}
+  const cellMean=(x0,y0,x1,y1)=>{x0=Math.max(0,Math.round(x0));y0=Math.max(0,Math.round(y0));
+    x1=Math.min(W,Math.round(x1));y1=Math.min(H,Math.round(y1));
+    return (II2[y1*(W+1)+x1]-II2[y0*(W+1)+x1]-II2[y1*(W+1)+x0]+II2[y0*(W+1)+x0])/Math.max(1,(x1-x0)*(y1-y0));};
+  function gridValues(x0,cw,y0,rh){
+    const V=[];
+    for(let ri=0;ri<7;ri++){V.push([]);
+      for(let d=0;d<31;d++)V[ri].push(cellMean(x0+d*cw+cw*0.14,y0+ri*rh+rh*0.1,x0+(d+1)*cw-cw*0.14,y0+(ri+1)*rh-rh*0.1));}
+    return V;
+  }
+  function gridScores(V){
+    const S=[];
+    for(let ri=0;ri<7;ri++){S.push([]);
+      for(let d=0;d<31;d++){
+        const neigh=[];for(let j=Math.max(0,d-3);j<=Math.min(30,d+3);j++)if(j!==d)neigh.push(V[ri][j]);
+        const col=[];for(let j=0;j<7;j++)if(j!==ri)col.push(V[j][d]);
+        S[ri].push(Math.min(V[ri][d]-median(neigh),V[ri][d]-median(col)+1.5));
+      }}
+    return S;
+  }
+  // Búsqueda de geometría que mejor separa celdas con/sin servicio
+  let best=null;
+  for(let x0=W*0.115;x0<W*0.165;x0+=W*0.004)
+   for(let cw=W*0.0245;cw<W*0.029;cw+=W*0.0007){
+    if(x0+31*cw>W*0.998)continue;
+    for(let y0=yband-4;y0<yband+H*0.035;y0+=3)
+     for(let rh=H*0.056;rh<H*0.076;rh+=2){
+      const S=gridScores(gridValues(x0,cw,y0,rh));
+      const s4=S.slice(0,4).flat().sort((a,b)=>b-a);
+      const npos=s4.filter(v=>v>2.4).length;
+      const obj=s4.slice(0,20).reduce((a,b)=>a+b,0)-2*Math.max(0,npos-22);
+      if(!best||obj>best.obj)best={obj,x0,cw,y0,rh,S};
+     }
+   }
+  if(!best)return{error:'No se ha podido localizar la rejilla. Prueba foto de frente llenando el ancho, o el PDF.'};
+  const posts=['GARITA','MOSTRADOR','SALA','RONDAS'],cands=[];
+  for(let ri=0;ri<4;ri++)for(let d=0;d<31;d++){
+    const score=best.S[ri][d];
+    if(score>0.4||d<2)cands.push({post:posts[ri],day:d+1,score:Math.round(score*10)/10,uncertain:score<=2.4});
+  }
+  return{geometry:{x0:best.x0,cw:best.cw,y0:best.y0,rh:best.rh,slope,xref,W,H},candidates:cands,scores:best.S};
+}
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
 const fmtDay=d=>d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
@@ -189,8 +272,11 @@ function showReview(res,sourceLabel){
   pending=res;
   const mName=res.month?MONTHS[res.month-1]:MONTHS[view.getMonth()];
   const yr=res.year||view.getFullYear();
-  let html='<p>'+sourceLabel+': <b>'+mName+' '+yr+'</b> · '+res.days.length+' días de servicio. Revisa y corrige tocando un día tras guardar si algo falló.</p><ul class="review-list">';
-  for(const d of res.days)html+='<li><b>Día '+d.day+'</b>: '+shiftText(d.parts)+'</li>';
+  let html='<p>'+sourceLabel+' · '+res.days.length+' días detectados. Desmarca lo que sobre; ⚠️ = dudoso, revísalo.</p>';
+  html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
+    '<label>Año <input id="review-year" type="number" value="'+yr+'" style="width:6em"></label></p><ul class="review-list">';
+  for(const d of res.days)for(const part of d.parts)
+    html+='<li><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+part.post+'" data-start="'+part.start+'" data-end="'+part.end+'"> <b>Día '+d.day+'</b>: '+part.post+' '+part.start+'–'+part.end+(part.uncertain?' ⚠️':'')+'</label></li>';
   html+='</ul>';
   $('review-body').innerHTML=html;$('review-confirm').hidden=false;
   box.scrollIntoView({behavior:'smooth'});
@@ -198,10 +284,14 @@ function showReview(res,sourceLabel){
 function wireImport(){
   $('review-confirm').onclick=()=>{
     if(!pending)return;
-    const m=pending.month||view.getMonth()+1,y=pending.year||view.getFullYear();
+    const m=+$('review-month').value,y=+$('review-year').value||view.getFullYear();
     const k=y+'-'+String(m).padStart(2,'0');
     state.months[k]={days:{}};
-    for(const d of pending.days)state.months[k].days[d.day]={parts:d.parts};
+    document.querySelectorAll('.review-part:checked').forEach(cb=>{
+      const day=+cb.dataset.day;
+      state.months[k].days[day]=state.months[k].days[day]||{parts:[]};
+      state.months[k].days[day].parts.push({post:cb.dataset.post,start:cb.dataset.start,end:cb.dataset.end});
+    });
     view=new Date(y,m-1,1);save();pending=null;$('review').hidden=true;render();
     $('import-status').textContent='✅ Cuadrante guardado en tu móvil.';
   };
@@ -233,22 +323,52 @@ async function readPDF(file){
   return parseItems(items);
 }
 async function readPhoto(file){
-  if(!window.Tesseract)throw new Error('No se pudo cargar el OCR (¿sin conexión la primera vez?).');
   const url=URL.createObjectURL(file);
   const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url;});
-  const scale=Math.min(2,2400/img.naturalWidth)||1;
-  const cv=document.createElement('canvas');
-  cv.width=img.naturalWidth*scale;cv.height=img.naturalHeight*scale;
-  const ctx=cv.getContext('2d');ctx.filter='grayscale(1) contrast(1.25)';
-  ctx.drawImage(img,0,0,cv.width,cv.height);
-  $('import-status').textContent='OCR en marcha, puede tardar unos segundos…';
-  const {data}=await Tesseract.recognize(cv,'spa+eng');
-  const items=(data.words||[]).map(w=>({text:w.text,x:(w.bbox.x0+w.bbox.x1)/2,y:(w.bbox.y0+w.bbox.y1)/2}));
+  const W=1024,H=Math.round(1024*img.naturalHeight/img.naturalWidth);
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');ctx.drawImage(img,0,0,W,H);
+  $('import-status').textContent='Buscando la rejilla de la tabla…';
+  await new Promise(r=>setTimeout(r,30));
+  const det=detectGrid(ctx.getImageData(0,0,W,H).data,W,H);
+  if(det.error){URL.revokeObjectURL(url);return det;}
+  const g=det.geometry,scale=img.naturalWidth/W;
+  const byDay={};
+  let worker=null;
+  if(window.Tesseract&&det.candidates.length<=45){try{worker=await Tesseract.createWorker('eng');}catch(e){}}
+  for(const c of det.candidates){
+    let start=DEFAULT_TIMES[c.post][0],end=DEFAULT_TIMES[c.post][1],ocr=false;
+    if(worker){
+      try{
+        $('import-status').textContent='Leyendo horas de '+c.post+' día '+c.day+'…';
+        const ri=['GARITA','MOSTRADOR','SALA','RONDAS'].indexOf(c.post);
+        const cx=(g.x0+(c.day-1)*g.cw)*scale,cy=(g.y0+ri*g.rh+g.slope*((g.x0+(c.day-1)*g.cw)-g.xref))*scale;
+        const cell=document.createElement('canvas');
+        cell.width=Math.round(g.cw*scale*3);cell.height=Math.round(g.rh*scale*3);
+        const cctx=cell.getContext('2d');cctx.filter='grayscale(1) contrast(1.4)';
+        cctx.drawImage(img,cx,cy,g.cw*scale,g.rh*scale,0,0,cell.width,cell.height);
+        const {data}=await worker.recognize(cell);
+        const times=[...(data.text||'').matchAll(/(\d{1,2})[:.](\d{2})/g)]
+          .map(m=>[+m[1],+m[2]]).filter(t=>t[0]<24&&t[1]<60)
+          .map(t=>String(t[0]).padStart(2,'0')+':'+(t[1]<15?'00':t[1]<45?'30':'00'));
+        if(times.length>=2){start=times[0];end=times[times.length-1];ocr=true;}
+        else if(times.length===1){ocr=true;
+          if(times[0]===DEFAULT_TIMES[c.post][1])start=DEFAULT_TIMES[c.post][0];
+          else start=times[0];}
+      }catch(e){}
+    }
+    if(worker&&!ocr)continue; // OCR sin horas = falso positivo
+    (byDay[c.day]=byDay[c.day]||[]).push({post:c.post,start,end,uncertain:c.uncertain&&!ocr,score:c.score});
+  }
+  if(worker)await worker.terminate();
   URL.revokeObjectURL(url);
-  return parseItems(items);
+  const days=Object.keys(byDay).map(Number).sort((a,b)=>a-b)
+    .map(day=>({day,parts:byDay[day].sort((a,b)=>a.start.localeCompare(b.start))}));
+  if(!days.length)return{error:'No se detectó ningún servicio en la foto. Prueba de frente, tabla llenando el ancho, sin reflejos; o sube el PDF.'};
+  return{month:null,year:null,days,photo:true};
 }
 document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();render();
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE};
+if(typeof module!=='undefined')module.exports={parseItems,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid:typeof detectGrid!=="undefined"?detectGrid:null};
