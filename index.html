@@ -79,9 +79,13 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Radioscopia = GARITA/MOSTRADOR; festivo = día con asterisco (*) en la orden de trabajo; si subes foto/PDF del cuadrante, sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, vacaciones/permisos o conceptos no cargados.</small></p>
 <div class="row">
 <label>Fecha de ingreso <input id="pay-hire" type="date"></label>
-<label>Trienios <input id="pay-trienios" type="number" min="0" max="15" step="1" style="width:5em"></label>
+<label>Quinquenios <input id="pay-quinquenios" type="number" min="0" max="10" step="1" style="width:5em"></label>
 <label>IRPF % <input id="pay-irpf" type="number" min="0" max="40" step="0.01" style="width:6em"></label>
 <label>Nocturnidad €/h <input id="pay-noct" type="number" min="0" step="0.01" style="width:6em"></label>
+</div>
+<p style="margin:6px 0 0"><small id="pay-antiguedad-info"></small></p>
+<div class="row" style="margin-top:8px">
+<label><input id="pay-pagas-prorrateadas" type="checkbox" checked> Pagas extras prorrateadas <small>(marcado: parte proporcional cada mes; sin marcar: paga completa aparte en marzo, julio y Navidad)</small></label>
 </div>
 <div class="row" style="margin-top:8px">
 <label>Días vacaciones <input id="pay-vac" type="number" min="0" max="31" step="1" style="width:5em"></label>
@@ -97,7 +101,7 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <div class="row" style="margin-top:8px">
 <label><input id="pay-responsable" type="checkbox"> Responsable de equipo <small>(convenio art. 43.d: 10% del sueldo base por hora trabajada; 0,72 €/h en 2026, 0,74 €/h en 2027; no entra en pagas extra)</small></label>
 </div>
-<p><small>Tus datos (antigüedad, IRPF, nocturnidad, cuota sindical, plus de servicio y responsable de equipo) quedan guardados en este móvil: no hay que volver a meterlos al reabrir ni al cargar otra orden de trabajo.</small></p>
+<p><small>Tus datos (antigüedad, pagas prorrateadas, IRPF, nocturnidad, cuota sindical, plus de servicio y responsable de equipo) quedan guardados en este móvil: no hay que volver a meterlos al reabrir ni al cargar otra orden de trabajo.</small></p>
 <div id="pay-summary" style="margin-top:10px"></div>
 <p><button id="pay-detail-btn">Ampliar desglose</button></p>
 <div id="pay-detail" hidden></div>

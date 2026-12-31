@@ -268,10 +268,19 @@ function validTimeRange(start,end){
    ~0,05 €/día de vacaciones, por eso el precio es editable.
    Responsable de equipo (art. 43.d): 10% del sueldo base del nivel vigilante
    según tabla del año trabajado, por hora efectiva (base/162×10%:
-   2026 0,72 €/h, 2027 0,74 €/h). No forma parte de las pagas extraordinarias,
-   así que no entra en el prorrateo de paga extra. */
-const PAY_BASE_2026={base:1161.28,trienio:22.93,peligFija:24.08,transporte:137.81,vestuario:112.28,
-  paga:319.27,extra:10.75,extraPelig:1.31,festivo:1.02,festivoExtra:1.11,radio:0.21,radioExtra:0.23,
+   2026 0,72 €/h, 2027 0,74 €/h). No forma parte de las pagas extraordinarias.
+   Antigüedad (art. 42): quinquenios desde 1997, valor tabla del año
+   (2026 45,86 €, 2027 47,47 €); se devenga desde el primer día del mes en
+   que se cumple el quinquenio. Ingreso 15/05/2014 = 2 quinquenios en 2026
+   = 91,72 €, como en nómina (antes se modelaba como 4 trienios × 22,93,
+   mismo importe por casualidad).
+   Pagas extraordinarias (art. 45): tres (marzo, julio, Navidad), cada una
+   base + peligrosidad mínima + antigüedad, sin transporte/vestuario/
+   responsable. Prorrateadas = paga×3/12 al mes (con 2 quinquenios 2026:
+   1.277,08/4 = 319,27 €, como en nómina). Sin prorratear no van en el mes;
+   en marzo/julio/diciembre se muestran aparte. La cotización a la SS sí
+   incluye siempre el prorrateo en la base, se cobren como se cobren. */
+const PAY_BASE_2026={base:1161.28,quinquenio:45.86,peligFija:24.08,transporte:137.81,vestuario:112.28,extra:10.75,extraPelig:1.31,festivo:1.02,festivoExtra:1.11,radio:0.21,radioExtra:0.23,
   nocturnidad:1.26,nocheEspecial:83.48,seguro:1.77,
   peligVariableMes:{28:141.73,29:147.00,30:148.03,31:159.50}};
 function payFactor(year){
@@ -296,13 +305,29 @@ function isFestiveDate(d){
   const key=String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   return (HOLIDAYS[d.getFullYear()]||[]).includes(key);
 }
+function seniorityFromHire(hire,ref){
+  // ref = primer día del mes de cobro. Quinquenio efectivo desde el día 1
+  // del mes en que se cumplen 5, 10, 15... años desde el ingreso.
+  if(!hire)return null;const h=new Date(hire+'T00:00:00');if(isNaN(h))return null;
+  let q=0;
+  while(new Date(h.getFullYear()+5*(q+1),h.getMonth(),1)<=ref)q++;
+  const next=new Date(h.getFullYear()+5*(q+1),h.getMonth(),1);
+  return{quinquenios:q,hireYear:h.getFullYear(),nextYear:next.getFullYear(),nextMonth:next.getMonth()+1};
+}
 function estimatePayroll(opts){
   const{year,month,days}=opts; // month 1-12 = mes trabajado; days {dia:{parts:[{post,start,end}]}}
-  const trienios=Math.max(0,opts.trienios||0),irpfPct=opts.irpfPct!=null?opts.irpfPct:12.5;
+  const irpfPct=opts.irpfPct!=null?opts.irpfPct:12.5;
+  const pagasProrrateadas=opts.pagasProrrateadas!==false;
   const vacaciones=Math.max(0,opts.vacaciones||0),permiso=Math.max(0,opts.permiso||0);
   const sindicato=opts.sindicato!=null?opts.sindicato:14;
   const payDate=new Date(year,month,1); // mes siguiente
   const cw=payConstants(year),cp=payConstants(payDate.getFullYear());
+  const seniority=seniorityFromHire(opts.hireDate,payDate);
+  const quinquenios=seniority?seniority.quinquenios
+    :Math.max(0,opts.quinquenios!=null?opts.quinquenios:(opts.trienios?opts.trienios/2:0));
+  const antiguedad=quinquenios*cp.quinquenio;
+  const pagaExtra=cp.base+cp.peligFija+antiguedad; // art. 45, sin transporte/vestuario/responsable
+  const prorrateo=pagaExtra*3/12;
   const noctRate=opts.nocturnidadRate!=null?opts.nocturnidadRate:cw.nocturnidad;
   const daysInMonth=new Date(year,month,0).getDate();
   const activeDays=Math.max(0,daysInMonth-vacaciones);
@@ -361,11 +386,11 @@ function estimatePayroll(opts){
   const lines=[];
   const add=(label,qty,price,amount)=>{if(amount)lines.push({label,qty,price,amount:r2(amount)});};
   add('Salario Base',1,cp.base,cp.base);
-  add('Antigüedad ('+trienios+' trienio'+(trienios===1?'':'s')+')',trienios,cp.trienio,trienios*cp.trienio);
+  add('Antigüedad ('+quinquenios+' quinquenio'+(quinquenios===1?'':'s')+')',quinquenios,cp.quinquenio,antiguedad);
   add('Plus Peligrosidad',1,cp.peligFija,cp.peligFija);
   add('Plus de Transporte',1,cp.transporte,cp.transporte);
   add('Plus Vestuario',1,cp.vestuario,cp.vestuario);
-  add('Paga Extra Prorrateada',1,cp.paga,cp.paga);
+  if(pagasProrrateadas)add('Paga Extra Prorrateada',1,prorrateo,prorrateo);
   add('Plus Peligrosidad Variable',null,null,peligVar);
   add('Plus Peligr. Prorrateo Extras',null,null,peligVar*0.2727);
   add('Plus Peligr. Prorrateo Vacac.',null,null,peligVar/11);
@@ -396,7 +421,8 @@ function estimatePayroll(opts){
   add('Plus Nocturnidad en Hora Extra',noctExt,noctRate,noctExt*noctRate);
   const gross=r2(lines.reduce((a,l)=>a+l.amount,0));
   const extrasAmount=r2(lines.slice(extraLinesStart).reduce((a,l)=>a+l.amount,0));
-  const baseCC=r2(gross-extrasAmount+cp.seguro),baseDFP=r2(gross+cp.seguro);
+  const cotizaProrrateo=pagasProrrateadas?0:prorrateo; // la SS cotiza el prorrateo aunque la paga no se prorratee en nómina
+  const baseCC=r2(gross-extrasAmount+cotizaProrrateo+cp.seguro),baseDFP=r2(gross+cotizaProrrateo+cp.seguro);
   const ded=[
     {label:'Retención a Cuenta del IRPF',qty:irpfPct+' %',price:gross,amount:r2(gross*irpfPct/100)},
     {label:'Cotización Cont. Comunes',qty:'4,70 %',price:baseCC,amount:r2(baseCC*0.047)},
@@ -406,7 +432,14 @@ function estimatePayroll(opts){
   if(extrasAmount)ded.push({label:'Cotización Horas Extras',qty:'4,70 %',price:extrasAmount,amount:r2(extrasAmount*0.047)});
   if(sindicato)ded.push({label:'Cuota Sindical',qty:null,price:null,amount:r2(sindicato)});
   const totalDed=r2(ded.reduce((a,l)=>a+l.amount,0));
-  return{workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
+  let extraPay=null;
+  if(!pagasProrrateadas&&[3,7,12].includes(payDate.getMonth()+1)){
+    const names={3:'marzo',7:'julio',12:'Navidad'};
+    // SS ya cotizada mes a mes vía prorrateo en la base: neto = bruto − IRPF
+    extraPay={name:names[payDate.getMonth()+1],gross:r2(pagaExtra),
+      irpf:r2(pagaExtra*irpfPct/100),net:r2(pagaExtra*(1-irpfPct/100))};
+  }
+  return{quinquenios,seniority,pagasProrrateadas,prorrateo:r2(prorrateo),extraPay,workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
     daysInMonth,activeDays,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
     radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
     specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,lines,deductions:ded,gross,extrasAmount,
@@ -747,16 +780,25 @@ async function ocrPhoto(){
 
 /* ---------- UI estimador nómina ---------- */
 const PAY_LS='maz-payroll-v1';
-let paySettings={hire:'',trienios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
-  plusNombre:'Plus de servicio',plusMes:0,plusHora:0,responsable:false};
-try{paySettings={...paySettings,...JSON.parse(localStorage.getItem(PAY_LS)||'{}')};}catch(e){}
+let paySettings={hire:'',quinquenios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
+  plusNombre:'Plus de servicio',plusMes:0,plusHora:0,responsable:false,pagasProrrateadas:true};
+try{const saved=JSON.parse(localStorage.getItem(PAY_LS)||'{}');
+  paySettings={...paySettings,...saved};
+  if(saved.quinquenios==null&&saved.trienios)paySettings.quinquenios=saved.trienios/2; // migración: 4 trienios = 2 quinquenios
+}catch(e){}
 const eur=v=>v.toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 function savePay(){try{localStorage.setItem(PAY_LS,JSON.stringify(paySettings));}catch(e){}}
-function trieniosFromHire(hire,ref){
-  if(!hire)return null;const h=new Date(hire+'T00:00:00');if(isNaN(h))return null;
-  let years=ref.getFullYear()-h.getFullYear();
-  if(ref<new Date(ref.getFullYear(),h.getMonth(),h.getDate()))years--;
-  return Math.max(0,Math.floor(years/3));
+function updateAntiguedadInfo(){
+  const el=$('pay-antiguedad-info');if(!el)return;
+  const ref=new Date(view.getFullYear(),view.getMonth()+1,1); // mes de cobro
+  const sen=seniorityFromHire(paySettings.hire,ref);
+  $('pay-quinquenios').disabled=!!sen;
+  if(sen){
+    $('pay-quinquenios').value=sen.quinquenios;
+    el.textContent=sen.quinquenios+' quinquenio'+(sen.quinquenios===1?'':'s')+' desde '+sen.hireYear+
+      ', '+(sen.quinquenios?'próximo':'primero')+' '+MONTHS[sen.nextMonth-1]+' '+sen.nextYear+
+      ' (se suma solo al cumplirlo)';
+  }else el.textContent='Sin fecha de ingreso: pon los quinquenios a mano.';
 }
 function renderPayroll(){
   const sum=$('pay-summary');if(!sum)return;
@@ -767,7 +809,9 @@ function renderPayroll(){
     sum.innerHTML='<p>Sin cuadrante cargado para '+MONTHS[m-1]+' '+y+'. Carga la orden de trabajo o el cuadrante de ese mes y te estimo la nómina del mes siguiente.</p>';
     $('pay-detail').innerHTML='';return;
   }
-  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,trienios:+paySettings.trienios||0,
+  updateAntiguedadInfo();
+  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,hireDate:paySettings.hire,
+    quinquenios:+paySettings.quinquenios||0,pagasProrrateadas:paySettings.pagasProrrateadas!==false,
     irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
     permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0,
     plusServicioNombre:paySettings.plusNombre,plusServicioMes:+paySettings.plusMes||0,
@@ -781,36 +825,43 @@ function renderPayroll(){
     '<div class="pay-box">Bruto<b>'+eur(est.gross)+'</b></div>'+
     '<div class="pay-box">Seguridad Social<b>−'+eur(est.ss)+'</b></div>'+
     '<div class="pay-box">IRPF ('+paySettings.irpf+'%)<b>−'+eur(est.irpf)+'</b></div>'+
-    '<div class="pay-box">Neto estimado<b>'+eur(est.net)+'</b></div></div>';
+    '<div class="pay-box">Neto estimado<b>'+eur(est.net)+'</b></div></div>'+
+    (est.extraPay?'<p style="margin-top:10px">➕ <b>Más paga extra de '+est.extraPay.name+': '+eur(est.extraPay.gross)+
+      ' brutos / '+eur(est.extraPay.net)+' netos estimados</b> <small>(aparte del neto mensual; la Seguridad Social ya se cotiza mes a mes)</small></p>':'')+
+    (!est.pagasProrrateadas&&!est.extraPay?'<p><small>Pagas extras sin prorratear: este mes no toca paga (marzo, julio y Navidad).</small></p>':'');
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const row=l=>'<tr><td>'+esc(l.label)+'</td><td>'+(l.qty==null?'':l.qty)+'</td><td>'+(l.price==null?'':eur(l.price))+'</td><td>'+eur(l.amount)+'</td></tr>';
   $('pay-detail').innerHTML='<table class="pay"><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Importe</th></tr>'+
     est.lines.map(row).join('')+
     '<tr class="total"><td>Total bruto</td><td></td><td></td><td>'+eur(est.gross)+'</td></tr>'+
     est.deductions.map(row).join('')+
-    '<tr class="total"><td>Neto estimado</td><td></td><td></td><td>'+eur(est.net)+'</td></tr></table>'+
+    '<tr class="total"><td>Neto estimado</td><td></td><td></td><td>'+eur(est.net)+'</td></tr>'+
+    (est.extraPay?'<tr><td>Más paga extra de '+est.extraPay.name+' (aparte)</td><td></td><td>'+eur(est.extraPay.gross)+' bruto</td><td>'+eur(est.extraPay.net)+' neto est.</td></tr>':'')+
+    '</table>'+
     '<p><small>Estimación: la nómina real puede variar por regularizaciones (IRPF, radioscopia, horas), festivos locales y conceptos no cargados en el cuadrante.</small></p>';
 }
 function wirePayroll(){
-  $('pay-hire').value=paySettings.hire||'';$('pay-trienios').value=paySettings.trienios;
+  $('pay-hire').value=paySettings.hire||'';$('pay-quinquenios').value=paySettings.quinquenios;
+  $('pay-pagas-prorrateadas').checked=paySettings.pagasProrrateadas!==false;
   $('pay-irpf').value=paySettings.irpf;$('pay-vac').value=paySettings.vac;
   $('pay-permiso').value=paySettings.permiso;$('pay-sindicato').value=paySettings.sindicato;
   if(paySettings.noct!=null)$('pay-noct').value=paySettings.noct;
   $('pay-plus-nombre').value=paySettings.plusNombre||'Plus de servicio';
   $('pay-plus-mes').value=paySettings.plusMes||0;$('pay-plus-hora').value=paySettings.plusHora||0;
   $('pay-responsable').checked=!!paySettings.responsable;
-  const upd=()=>{paySettings={hire:$('pay-hire').value,trienios:+$('pay-trienios').value||0,
+  const upd=()=>{paySettings={hire:$('pay-hire').value,quinquenios:+$('pay-quinquenios').value||0,
+    pagasProrrateadas:$('pay-pagas-prorrateadas').checked,
     irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
     permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0,
     plusNombre:$('pay-plus-nombre').value,plusMes:+$('pay-plus-mes').value||0,
     plusHora:+$('pay-plus-hora').value||0,responsable:$('pay-responsable').checked};savePay();renderPayroll();};
-  $('pay-hire').addEventListener('input',()=>{
-    const t=trieniosFromHire($('pay-hire').value,new Date(view.getFullYear(),view.getMonth()+1,1));
-    if(t!=null)$('pay-trienios').value=t;upd();});
-  ['pay-trienios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato',
+  $('pay-hire').addEventListener('input',upd);
+  ['pay-quinquenios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato',
    'pay-plus-nombre','pay-plus-mes','pay-plus-hora']
     .forEach(id=>$(id).addEventListener('input',upd));
   $('pay-responsable').addEventListener('change',upd);
+  $('pay-pagas-prorrateadas').addEventListener('change',upd);
+  updateAntiguedadInfo();
   $('pay-detail-btn').onclick=()=>{
     const d=$('pay-detail');d.hidden=!d.hidden;
     $('pay-detail-btn').textContent=d.hidden?'Ampliar desglose':'Ocultar desglose';};
@@ -820,4 +871,4 @@ document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();wire
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire};
