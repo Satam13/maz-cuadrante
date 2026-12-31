@@ -200,6 +200,125 @@ const TIPO_SHORT={vac:'VAC',permiso:'PERM',baja:'BAJA'};
 function absenceCounts(days){const c={vac:0,permiso:0,baja:0};
   for(const d in (days||{}))if(days[d].tipo&&c[days[d].tipo]!=null)c[days[d].tipo]++;
   return c;}
+
+/* ---------- Compartir cuadrante: imagen PNG limpia del mes ---------- */
+const SHARE_COLORS={
+  GARITA:{bg:'#dbeafe',border:'#2563eb',text:'#1e3a8a'},
+  MOSTRADOR:{bg:'#ffedd5',border:'#ea580c',text:'#7c2d12'},
+  SALA:{bg:'#dcfce7',border:'#16a34a',text:'#14532d'},
+  RONDAS:{bg:'#f3e8ff',border:'#9333ea',text:'#581c87'},
+  PENDIENTE:{bg:'#e5e7eb',border:'#6b7280',text:'#374151'},
+  LIBRE:{bg:'#f0fdf4',border:'#86efac',text:'#166534'},
+  VAC:{bg:'#ccfbf1',border:'#0d9488',text:'#134e4a'},
+  PERM:{bg:'#fef3c7',border:'#d97706',text:'#78350f'},
+  BAJA:{bg:'#fee2e2',border:'#dc2626',text:'#7f1d1d'}
+};
+function buildShareModel(year,month,days){ // month 1-12
+  const ndays=new Date(year,month,0).getDate();
+  const startDow=(new Date(year,month-1,1).getDay()+6)%7; // lunes=0
+  const cells=[];let svc=0,hrs=0;const free=[];
+  for(let d=1;d<=ndays;d++){
+    const e=(days||{})[d]||(days||{})[String(d)];
+    const date=new Date(year,month-1,d);
+    const festivo=e&&e.festivo!=null?!!e.festivo:isFestiveDate(date);
+    let kind='LIBRE',lines=[];
+    if(e&&e.parts&&e.parts.length){
+      svc++;hrs+=e.parts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
+      kind=e.parts.length===1?(SHARE_COLORS[e.parts[0].post]?e.parts[0].post:'PENDIENTE'):'SALA';
+      lines=e.parts.map(p=>({post:p.post||'PENDIENTE',time:p.start+'–'+p.end}));
+    }else if(e&&e.tipo){
+      kind=TIPO_SHORT[e.tipo]||'BAJA';
+      lines=[{post:TIPO_LABEL[e.tipo]||kind,time:''}];
+    }else free.push(d);
+    cells.push({day:d,dow:(startDow+d-1)%7,festivo,kind,lines});
+  }
+  const rows=Math.ceil((startDow+ndays)/7);
+  const title=MONTHS[month-1][0].toUpperCase()+MONTHS[month-1].slice(1)+' '+year;
+  const ac=absenceCounts(days);
+  const absTxt=[ac.vac?ac.vac+' vacaciones':null,ac.permiso?ac.permiso+' permiso':null,ac.baja?ac.baja+' baja':null].filter(Boolean).join(' · ');
+  const summary=svc+' días de servicio · '+hrs+' horas'+(absTxt?' · '+absTxt:'');
+  const workTxt=cells.filter(c=>c.lines.length&&c.kind!=='VAC'&&c.kind!=='PERM'&&c.kind!=='BAJA')
+    .map(c=>c.day+': '+c.lines.map(l=>l.post+' '+l.time).join(' + ')).join('\n');
+  const text='🛡️ Mi cuadrante de '+title+'\n'+summary+'\n'+workTxt+(free.length?'\nLibres: '+free.join(', '):'');
+  return{year,month,title,ndays,startDow,rows,cells,svc,hrs,free,summary,text};
+}
+function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function fitFont(ctx,text,maxW,weight,size){
+  let s=size;ctx.font=weight+' '+s+'px system-ui,Arial,sans-serif';
+  while(ctx.measureText(text).width>maxW&&s>14){s-=2;ctx.font=weight+' '+s+'px system-ui,Arial,sans-serif';}
+  return s;
+}
+function drawShareImage(canvas,model,logo){
+  const W=1400,M=48,GAP=10,CW=(W-2*M-6*GAP)/7,CH=172,HEAD=190,DOWH=56,LEG=104;
+  const H=HEAD+DOWH+model.rows*(CH+GAP)+LEG;
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);
+  // Cabecera oscura con logo y mes
+  ctx.fillStyle='#0b0e14';ctx.fillRect(0,0,W,HEAD-24);
+  ctx.fillStyle='#d4af37';ctx.fillRect(0,HEAD-24,W,6);
+  if(logo){try{ctx.save();rr(ctx,M,28,118,118,18);ctx.clip();ctx.drawImage(logo,M,28,118,118);ctx.restore();}catch(e){}}
+  ctx.textBaseline='alphabetic';ctx.textAlign='left';
+  ctx.fillStyle='#d4af37';fitFont(ctx,'MAZ CUADRANTE',W-2*M-150,'800',44);
+  ctx.fillText('MAZ CUADRANTE',M+142,78);
+  ctx.fillStyle='#ffffff';fitFont(ctx,model.title,W-2*M-150,'900',72);
+  ctx.fillText(model.title,M+142,150);
+  ctx.fillStyle='#cbd5e1';ctx.font='600 30px system-ui,Arial,sans-serif';ctx.textAlign='right';
+  ctx.fillText(model.summary,W-M,78);ctx.textAlign='left';
+  // Días de la semana
+  const dow=['LUNES','MARTES','MIÉRCOLES','JUEVES','VIERNES','SÁBADO','DOMINGO'];
+  ctx.textAlign='center';
+  dow.forEach((d,i)=>{ctx.fillStyle=i>=5?'#b91c1c':'#334155';
+    fitFont(ctx,d,CW-8,'800',30);ctx.fillText(d,M+i*(CW+GAP)+CW/2,HEAD+38);});
+  // Celdas
+  for(const c of model.cells){
+    const idx=model.startDow+c.day-1,col=idx%7,row=Math.floor(idx/7);
+    const x=M+col*(CW+GAP),y=HEAD+DOWH+row*(CH+GAP);
+    const colr=SHARE_COLORS[c.kind]||SHARE_COLORS.PENDIENTE;
+    ctx.fillStyle=colr.bg;rr(ctx,x,y,CW,CH,16);ctx.fill();
+    ctx.strokeStyle=colr.border;ctx.lineWidth=3;rr(ctx,x,y,CW,CH,16);ctx.stroke();
+    ctx.textAlign='left';ctx.fillStyle='#111827';ctx.font='900 40px system-ui,Arial,sans-serif';
+    ctx.fillText(String(c.day),x+14,y+46);
+    if(c.festivo){ctx.textAlign='right';ctx.fillStyle='#dc2626';ctx.font='900 44px system-ui,Arial,sans-serif';
+      ctx.fillText('*',x+CW-12,y+46);ctx.textAlign='left';}
+    ctx.textAlign='center';
+    if(!c.lines.length){
+      ctx.fillStyle=colr.text;fitFont(ctx,'LIBRE',CW-16,'900',36);
+      ctx.fillText('LIBRE',x+CW/2,y+112);
+    }else if(c.lines.length===1){
+      const l=c.lines[0];ctx.fillStyle=colr.text;
+      fitFont(ctx,l.post,CW-14,'900',34);ctx.fillText(l.post,x+CW/2,y+104);
+      if(l.time){ctx.fillStyle='#1f2937';fitFont(ctx,l.time,CW-14,'700',30);
+        ctx.fillText(l.time,x+CW/2,y+146);}
+    }else{
+      let yy=y+80;
+      for(const l of c.lines){const cc=SHARE_COLORS[l.post]||colr;ctx.fillStyle=cc.text;
+        fitFont(ctx,l.post,CW-14,'900',27);ctx.fillText(l.post,x+CW/2,yy);
+        ctx.fillStyle='#1f2937';fitFont(ctx,l.time,CW-14,'700',25);
+        ctx.fillText(l.time,x+CW/2,yy+31);yy+=58;}
+    }
+    ctx.textAlign='left';
+  }
+  // Leyenda
+  const ly=HEAD+DOWH+model.rows*(CH+GAP)+18;
+  const legend=[['GARITA','Garita'],['MOSTRADOR','Mostrador'],['SALA','Sala'],['RONDAS','Rondas'],
+    ['LIBRE','Libre'],['VAC','Vacaciones'],['PERM','Permiso'],['BAJA','Baja']];
+  let lx=M;ctx.textBaseline='middle';
+  for(const[k,label]of legend){
+    const cc=SHARE_COLORS[k];ctx.font='700 27px system-ui,Arial,sans-serif';
+    const w=34+ctx.measureText(label).width+26;
+    if(lx+w>W-M){lx=M;}
+    ctx.fillStyle=cc.bg;rr(ctx,lx,ly,30,30,8);ctx.fill();
+    ctx.strokeStyle=cc.border;ctx.lineWidth=3;rr(ctx,lx,ly,30,30,8);ctx.stroke();
+    ctx.fillStyle='#1f2937';ctx.textAlign='left';ctx.fillText(label,lx+38,ly+17);lx+=w;
+  }
+  ctx.fillStyle='#b91c1c';ctx.font='800 27px system-ui,Arial,sans-serif';
+  ctx.fillText('* festivo / fin de semana',M,ly+62);
+  ctx.fillStyle='#64748b';ctx.font='600 24px system-ui,Arial,sans-serif';ctx.textAlign='right';
+  ctx.fillText('MAZ Cuadrante',W-M,ly+62);ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  return{width:W,height:H};
+}
 /* ---------- Foto: detección especializada de rejilla Securitas ---------- */
 function median(a){const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
 function defaultGeometry(W,H){return{x0:W*0.137,cw:W*0.0266,y0:H*0.31,rh:H*0.06,slope:0,xref:W*0.137,W,H};}
@@ -527,6 +646,46 @@ function render(){
   document.querySelectorAll('.cell[data-day]').forEach(c=>c.onclick=()=>editDay(+c.dataset.day));
   if(typeof renderPayroll==='function')renderPayroll();
 }
+async function shareMonth(){
+  const y=view.getFullYear(),m=view.getMonth()+1,vk=keyOf(view);
+  const status=$('share-status');
+  if(!monthLoaded(vk)){status.textContent='Carga primero el cuadrante de este mes para poder compartirlo.';return;}
+  status.textContent='Generando imagen del mes…';
+  try{
+    const model=buildShareModel(y,m,monthData(vk).days);
+    const logo=await new Promise(res=>{
+      const img=new Image();let done=false;
+      const fin=v=>{if(!done){done=true;res(v);}};
+      img.onload=()=>fin(img);img.onerror=()=>fin(null);
+      setTimeout(()=>fin(null),2500);
+      const hdr=document.querySelector('header img');
+      img.src=(hdr&&hdr.src)||'icons/logo.jpg';
+    });
+    const canvas=document.createElement('canvas');
+    drawShareImage(canvas,model,logo);
+    const blob=await new Promise(res=>canvas.toBlob(res,'image/png'));
+    if(!blob)throw new Error('sin imagen');
+    const fname='cuadrante-'+vk+'.png';
+    const file=new File([blob],fname,{type:'image/png'});
+    const shareData={title:'Mi cuadrante de '+model.title,text:model.text,files:[file]};
+    if(navigator.canShare&&navigator.canShare(shareData)){
+      await navigator.share(shareData);
+      status.textContent='Imagen lista para enviar. Elige WhatsApp y a quién de la familia.';
+    }else{
+      // Fallback: descargar la imagen y copiar el texto acompañante
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      let copied=false;
+      try{await navigator.clipboard.writeText(model.text);copied=true;}catch(e){}
+      status.textContent='Tu móvil no deja compartir la imagen directamente: te la he descargado'+
+        (copied?' y te he copiado el texto':'')+'. Adjúntala en WhatsApp como foto.';
+    }
+  }catch(e){
+    if(e&&e.name==='AbortError'){status.textContent='Compartir cancelado.';return;}
+    status.textContent='No se pudo generar la imagen. Prueba de nuevo.';
+  }
+}
 let editingDay=null;
 function editDay(d){
   editingDay=d;const vk=keyOf(view),e=monthData(vk).days[d];
@@ -560,6 +719,7 @@ function wireEditor(){
     save();$('editor').hidden=true;render();
   };
   $('free-day').onclick=()=>{const vk=keyOf(view);if(state.months[vk])delete state.months[vk].days[editingDay];save();$('editor').hidden=true;render();};
+  $('share-month').onclick=shareMonth;
   $('prev-month').onclick=()=>{view.setMonth(view.getMonth()-1);render();};
   $('next-month').onclick=()=>{view.setMonth(view.getMonth()+1);render();};
   $('simulate').onclick=()=>{
@@ -948,4 +1108,4 @@ document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();wire
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS};
