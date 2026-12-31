@@ -1,5 +1,15 @@
 'use strict';
 /* MAZ Cuadrante — PWA autónoma. Datos en localStorage de cada móvil. */
+/* Versión de prueba: para alargar la caducidad, cambiar SOLO esta fecha
+   (inclusive: la app funciona todo el día 30/04/2027 y bloquea el 01/05/2027). */
+const TRIAL_EXPIRES='2027-04-30';
+const TRIAL_CONTACT='manuelarandazamora@gmail.com';
+function trialStatus(now){
+  const today=now?new Date(now):new Date();
+  const expiry=new Date(TRIAL_EXPIRES+'T23:59:59');
+  const[y,m,d]=TRIAL_EXPIRES.split('-');
+  return{expired:today>expiry,expires:TRIAL_EXPIRES,expiresLabel:d+'/'+m+'/'+y,contact:TRIAL_CONTACT};
+}
 const POSTS=['GARITA','MOSTRADOR','SALA','RONDAS'];
 const DAY_TABLE=[['SALA','MOSTRADOR','RONDAS','GARITA'],['GARITA','SALA','MOSTRADOR','RONDAS'],['RONDAS','GARITA','SALA','MOSTRADOR'],['MOSTRADOR','RONDAS','GARITA','SALA']];
 const G='GARITA',S='SALA',R='RONDAS';
@@ -1104,8 +1114,30 @@ function wirePayroll(){
     $('pay-detail-btn').textContent=d.hidden?'Ampliar desglose':'Ocultar desglose';};
 }
 
-document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();wirePayroll();render();
+function trialBanner(){
+  const t=trialStatus();
+  const mail='<a href="mailto:'+t.contact+'" style="color:#d4af37">'+t.contact+'</a>';
+  if(t.expired){
+    // Bloqueo sin borrar nada: localStorage queda intacto por si se alarga.
+    document.body.innerHTML='<main style="max-width:560px;margin:auto;padding:24px 14px">'+
+      '<section class="card" style="text-align:center;padding:28px 18px">'+
+      '<h1 style="color:#d4af37;margin-top:0">MAZ Cuadrante</h1>'+
+      '<p><b>La versión de prueba ha caducado</b> (hasta el '+t.expiresLabel+').</p>'+
+      '<p>Tus datos siguen guardados en este móvil.</p>'+
+      '<p>Para más información: '+mail+'</p></section></main>';
+    return true;
+  }
+  const banner=document.createElement('div');
+  banner.id='trial-banner';
+  banner.style.cssText='background:#2b2410;border-bottom:1px solid #8a6d1f;color:#ffd75e;text-align:center;padding:8px 12px;font-size:.9em';
+  banner.innerHTML='Versión de prueba hasta el '+t.expiresLabel+'. Para más información: '+mail;
+  document.body.insertBefore(banner,document.body.firstChild);
+  return false;
+}
+document.addEventListener('DOMContentLoaded',()=>{
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(trialBanner())return;
+  wireEditor();wireImport();wirePayroll();render();
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT};
