@@ -1127,11 +1127,16 @@ function trialBanner(){
       '<p>Para más información: '+mail+'</p></section></main>';
     return true;
   }
-  const banner=document.createElement('div');
-  banner.id='trial-banner';
-  banner.style.cssText='background:#2b2410;border-bottom:1px solid #8a6d1f;color:#ffd75e;text-align:center;padding:8px 12px;font-size:.9em';
+  // El banner ya viene escrito en index.html (visible aunque app.js sea viejo);
+  // aquí solo se actualiza el texto por si se alarga la fecha, sin duplicarlo.
+  let banner=document.getElementById('trial-banner');
+  if(!banner){
+    banner=document.createElement('div');
+    banner.id='trial-banner';
+    banner.style.cssText='background:#2b2410;border-bottom:1px solid #8a6d1f;color:#ffd75e;text-align:center;padding:8px 12px;font-size:.9em';
+    document.body.insertBefore(banner,document.body.firstChild);
+  }
   banner.innerHTML='Versión de prueba hasta el '+t.expiresLabel+'. Para más información: '+mail;
-  document.body.insertBefore(banner,document.body.firstChild);
   return false;
 }
 document.addEventListener('DOMContentLoaded',()=>{
