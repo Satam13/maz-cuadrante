@@ -93,7 +93,11 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <label>€/mes <input id="pay-plus-mes" type="number" min="0" step="0.01" style="width:6em"></label>
 <label>€/h <input id="pay-plus-hora" type="number" min="0" step="0.01" style="width:6em"></label>
 </div>
-<p><small>Tus datos (antigüedad, IRPF, nocturnidad, cuota sindical y plus de servicio) quedan guardados en este móvil: no hay que volver a meterlos al reabrir.</small></p>
+<p><small>El plus de servicio no es del convenio: es una mejora de la empresa para ese servicio, pon el importe que te paguen a ti.</small></p>
+<div class="row" style="margin-top:8px">
+<label><input id="pay-responsable" type="checkbox"> Responsable de equipo <small>(convenio art. 43.d: 10% del sueldo base por hora trabajada; 0,72 €/h en 2026, 0,74 €/h en 2027; no entra en pagas extra)</small></label>
+</div>
+<p><small>Tus datos (antigüedad, IRPF, nocturnidad, cuota sindical, plus de servicio y responsable de equipo) quedan guardados en este móvil: no hay que volver a meterlos al reabrir ni al cargar otra orden de trabajo.</small></p>
 <div id="pay-summary" style="margin-top:10px"></div>
 <p><button id="pay-detail-btn">Ampliar desglose</button></p>
 <div id="pay-detail" hidden></div>

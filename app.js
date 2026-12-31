@@ -265,7 +265,11 @@ function validTimeRange(start,end){
    Nocturnidad: 1,26 €/h en 2026 por hora entre 22:00 y 06:00; si hay 4 o más
    horas nocturnas en la jornada se paga la jornada entera hasta 8 h (art. 43.g).
    En las nóminas de Manolo (turno de día) solo consta «Nocturnidad Vac. Disf.»
-   ~0,05 €/día de vacaciones, por eso el precio es editable. */
+   ~0,05 €/día de vacaciones, por eso el precio es editable.
+   Responsable de equipo (art. 43.d): 10% del sueldo base del nivel vigilante
+   según tabla del año trabajado, por hora efectiva (base/162×10%:
+   2026 0,72 €/h, 2027 0,74 €/h). No forma parte de las pagas extraordinarias,
+   así que no entra en el prorrateo de paga extra. */
 const PAY_BASE_2026={base:1161.28,trienio:22.93,peligFija:24.08,transporte:137.81,vestuario:112.28,
   paga:319.27,extra:10.75,extraPelig:1.31,festivo:1.02,festivoExtra:1.11,radio:0.21,radioExtra:0.23,
   nocturnidad:1.26,nocheEspecial:83.48,seguro:1.77,
@@ -380,6 +384,10 @@ function estimatePayroll(opts){
   const plusMes=Math.max(0,opts.plusServicioMes||0),plusHora=Math.max(0,opts.plusServicioHora||0);
   if(plusMes)add(plusName,1,plusMes,plusMes);
   if(plusHora)add(plusName+' (por hora)',r2(totalHours),plusHora,totalHours*plusHora);
+  // Responsable de equipo (art. 43.d): 10% sueldo base año trabajado /162 por hora efectiva
+  const respRate=cw.base/162*0.10;
+  const respAmount=opts.responsableEquipo?r2(totalHours*respRate):0;
+  if(respAmount)add('Plus Responsable de Equipo',r2(totalHours),r2(respRate),respAmount);
   const extraLinesStart=lines.length;
   add('Horas Extras Normales',r2(extraHours),cw.extra,extraHours*cw.extra);
   add('Plus Peligrosidad en Hora Extra',r2(extraHours),cw.extraPelig,extraHours*cw.extraPelig);
@@ -401,7 +409,7 @@ function estimatePayroll(opts){
   return{workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
     daysInMonth,activeDays,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
     radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
-    specialNights:specialNights.size,pendingPosts,lines,deductions:ded,gross,extrasAmount,
+    specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,lines,deductions:ded,gross,extrasAmount,
     ss:r2(totalDed-ded[0].amount-(sindicato||0)),irpf:ded[0].amount,totalDed,net:r2(gross-totalDed)};
 }
 
@@ -740,7 +748,7 @@ async function ocrPhoto(){
 /* ---------- UI estimador nómina ---------- */
 const PAY_LS='maz-payroll-v1';
 let paySettings={hire:'',trienios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
-  plusNombre:'Plus de servicio',plusMes:0,plusHora:0};
+  plusNombre:'Plus de servicio',plusMes:0,plusHora:0,responsable:false};
 try{paySettings={...paySettings,...JSON.parse(localStorage.getItem(PAY_LS)||'{}')};}catch(e){}
 const eur=v=>v.toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 function savePay(){try{localStorage.setItem(PAY_LS,JSON.stringify(paySettings));}catch(e){}}
@@ -763,7 +771,7 @@ function renderPayroll(){
     irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
     permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0,
     plusServicioNombre:paySettings.plusNombre,plusServicioMes:+paySettings.plusMes||0,
-    plusServicioHora:+paySettings.plusHora||0});
+    plusServicioHora:+paySettings.plusHora||0,responsableEquipo:!!paySettings.responsable});
   const payName=MONTHS[est.payMonth-1]+' '+est.payYear;
   sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
@@ -790,17 +798,19 @@ function wirePayroll(){
   if(paySettings.noct!=null)$('pay-noct').value=paySettings.noct;
   $('pay-plus-nombre').value=paySettings.plusNombre||'Plus de servicio';
   $('pay-plus-mes').value=paySettings.plusMes||0;$('pay-plus-hora').value=paySettings.plusHora||0;
+  $('pay-responsable').checked=!!paySettings.responsable;
   const upd=()=>{paySettings={hire:$('pay-hire').value,trienios:+$('pay-trienios').value||0,
     irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
     permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0,
     plusNombre:$('pay-plus-nombre').value,plusMes:+$('pay-plus-mes').value||0,
-    plusHora:+$('pay-plus-hora').value||0};savePay();renderPayroll();};
+    plusHora:+$('pay-plus-hora').value||0,responsable:$('pay-responsable').checked};savePay();renderPayroll();};
   $('pay-hire').addEventListener('input',()=>{
     const t=trieniosFromHire($('pay-hire').value,new Date(view.getFullYear(),view.getMonth()+1,1));
     if(t!=null)$('pay-trienios').value=t;upd();});
   ['pay-trienios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato',
    'pay-plus-nombre','pay-plus-mes','pay-plus-hora']
     .forEach(id=>$(id).addEventListener('input',upd));
+  $('pay-responsable').addEventListener('change',upd);
   $('pay-detail-btn').onclick=()=>{
     const d=$('pay-detail');d.hidden=!d.hidden;
     $('pay-detail-btn').textContent=d.hidden?'Ampliar desglose':'Ocultar desglose';};
