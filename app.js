@@ -18,7 +18,58 @@ function hoursOf(start,end){const[a,b]=start.split(':').map(Number),[c,d]=end.sp
 
 /* ---------- Parser común: items = [{text,x,y}] (y creciente hacia abajo) ---------- */
 function norm(t){return t.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();}
+function parseWorkOrder(items){
+  const its=items.map(i=>({text:String(i.text),n:norm(i.text),x:i.x,y:i.y})).filter(i=>i.n);
+  const joined=its.map(i=>i.n).join(' ');
+  let month=null,year=null;
+  const mm=joined.match(new RegExp('('+MONTHS.join('|')+')\\D{0,3}(20\\d\\d)','i'));
+  if(mm){month=MONTHS.indexOf(mm[1].toLowerCase())+1;year=+mm[2];}
+  // Agrupar por fila (y parecida), ordenar por x
+  const rows=[];
+  for(const it of [...its].sort((a,b)=>a.y-b.y||a.x-b.x)){
+    const row=rows.find(r=>Math.abs(r.y-it.y)<=2.5);
+    if(row)row.items.push(it);else rows.push({y:it.y,items:[it]});
+  }
+  const found={};
+  for(const row of rows){
+    const text=row.items.sort((a,b)=>a.x-b.x).map(i=>i.n).join(' ');
+    const m=text.match(/^\*?\s*(\d{1,2})\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s+SERVICIO\b/);
+    if(!m)continue;
+    const day=+m[1];if(day<1||day>31)continue;
+    const start=m[2].padStart(5,'0'),end=m[3].padStart(5,'0');
+    const suggested=(start==='06:00'&&end==='14:00')?'MOSTRADOR':null;
+    (found[day]=found[day]||[]).push({post:suggested,start,end,pending:!suggested});
+  }
+  const days=Object.keys(found).map(Number).sort((a,b)=>a-b)
+    .map(day=>({day,parts:found[day].sort((a,b)=>a.start.localeCompare(b.start))}));
+  if(!days.length)return{error:'Es una orden de trabajo pero no se han leído días de servicio.'};
+  return{month,year,days,source:'orden',needsPost:true};
+}
+function isWorkOrder(items){
+  const j=items.map(i=>norm(i.text)).join(' ');
+  return (/ORDEN\s+TRABAJO/.test(j)||(/\bDIA\b/.test(j)&&/HORARIO/.test(j)&&/SITUACION/.test(j)))
+    &&/SERVICIO/.test(j)&&/LIBRE/.test(j);
+}
+function mergeImportedMonth(existing,importedDays){
+  const out={days:{}};
+  const src=(existing&&existing.days)||{};
+  for(const d in src)out.days[d]={parts:src[d].parts.map(p=>({...p}))};
+  for(const d of importedDays){
+    const cur=out.days[d.day]&&out.days[d.day].parts.length?out.days[d.day].parts:null;
+    if(!cur){out.days[d.day]={parts:d.parts.map(p=>({post:p.post||'PENDIENTE',start:p.start,end:p.end}))};continue;}
+    const merged=d.parts.map(p=>{
+      const match=cur.find(q=>q.start===p.start)||cur.find(q=>q.end===p.end);
+      const post=(p.post&&p.post!=='PENDIENTE')?p.post:(match&&match.post?match.post:'PENDIENTE');
+      return{post,start:p.start,end:p.end};
+    });
+    // Conservar tramos existentes que la importación no trae (no perder horarios)
+    for(const q of cur)if(!merged.some(p=>p.start===q.start&&p.end===q.end))merged.push({...q});
+    out.days[d.day]={parts:merged.sort((a,b)=>a.start.localeCompare(b.start))};
+  }
+  return out;
+}
 function parseItems(items){
+  if(isWorkOrder(items))return parseWorkOrder(items);
   const its=items.map(i=>({text:String(i.text),n:norm(i.text),x:i.x,y:i.y})).filter(i=>i.n);
   // Mes/año
   let month=null,year=null;
@@ -194,6 +245,7 @@ const fmtDay=d=>d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month
 function shiftText(parts){return parts.map(p=>p.post+' '+p.start+'–'+p.end).join(' + ');}
 function restText(day,parts){
   return parts.map(p=>{const r=restTurn(day,p.post,p.start,p.end);
+    if(!p.post||p.post==='PENDIENTE')return 'Puesto pendiente de asignar';
     return r?('Descanso '+p.post+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+p.post+': —';}).join(' · ');
 }
 function render(){
@@ -231,7 +283,7 @@ function editDay(d){
   $('editor').scrollIntoView({behavior:'smooth'});
 }
 function partRow(p,i){
-  const opts=POSTS.map(x=>'<option'+(x===p.post?' selected':'')+'>'+x+'</option>').join('');
+  const opts=['PENDIENTE',...POSTS].map(x=>'<option'+(x===p.post?' selected':'')+'>'+x+'</option>').join('');
   return '<div class="part" data-i="'+i+'"><select class="p-post">'+opts+'</select>'+
     '<input class="p-start" type="time" value="'+p.start+'"><input class="p-end" type="time" value="'+p.end+'">'+
     '<button class="p-night" type="button">🌙 18–06</button><button class="p-del" type="button">✕</button></div>';
@@ -287,7 +339,9 @@ function updateReviewTotals(){
     else if(cb.checked&&!ok)invalid++;
   }
   const el=$('review-totals');if(!el)return;
+  const pend=rows.filter(cb=>cb.checked&&!cb.dataset.post).length;
   el.textContent='Seleccionado: '+days.size+' días · '+(Math.round(hrs*10)/10)+' horas'+
+    (pend?' · '+pend+' tramo(s) sin puesto (se guardarán como PENDIENTE)':'')+
     (invalid?' · ⚠️ '+invalid+' tramo(s) con hora imposible (ej. 00:00): corrige la hora o desmárcalo, no se guardará así.':'');
 }
 function showReview(res,sourceLabel){
@@ -297,18 +351,29 @@ function showReview(res,sourceLabel){
   const mName=res.month?MONTHS[res.month-1]:MONTHS[view.getMonth()];
   const yr=res.year||view.getFullYear();
   let html='<p>'+sourceLabel+' · '+res.days.length+' días detectados. Desmarca lo que sobre; ⚠️ = dudoso, revísalo. Puedes corregir las horas.</p>';
+  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Toca el puesto de cada día (el 06:00–14:00 viene sugerido como MOSTRADOR). Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>';
   html+='<p id="review-totals"></p>';
   html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
     '<label>Año <input id="review-year" type="number" value="'+yr+'" style="width:6em"></label></p><ul class="review-list">';
   for(const d of res.days)for(const part of d.parts){
     const bad=!validTimeRange(part.start,part.end);
-    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+part.post+'"> <b>Día '+d.day+'</b>: '+part.post+'</label> '+
+    const postBtns=res.source==='orden'
+      ?'<span class="post-btns">'+POSTS.map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
+      :part.post;
+    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"> <b>Día '+d.day+'</b>: </label>'+postBtns+' '+
       '<input type="time" class="review-start" value="'+part.start+'">–<input type="time" class="review-end" value="'+part.end+'">'+
       ((part.uncertain||bad)?' ⚠️':'')+'</li>';
   }
   html+='</ul><p class="err" id="review-error"></p>';
   $('review-body').innerHTML=html;$('review-confirm').hidden=false;
   box.querySelectorAll('.review-part,.review-start,.review-end').forEach(el=>el.addEventListener('input',updateReviewTotals));
+  box.querySelectorAll('.post-btn').forEach(btn=>btn.onclick=()=>{
+    const li=btn.closest('li');
+    li.querySelectorAll('.post-btn').forEach(b=>b.classList.toggle('sel',b===btn));
+    li.querySelector('.review-part').dataset.post=btn.dataset.postBtn;
+    try{localStorage.setItem('maz-ultimo-puesto',btn.dataset.postBtn);}catch(e){}
+    updateReviewTotals();
+  });
   updateReviewTotals();
   box.scrollIntoView({behavior:'smooth'});
 }
@@ -317,18 +382,19 @@ function wireImport(){
     if(!pending)return;
     const m=+$('review-month').value,y=+$('review-year').value||view.getFullYear();
     const k=y+'-'+String(m).padStart(2,'0');
-    state.months[k]={days:{}};
     const checked=[...document.querySelectorAll('.review-part:checked')];
     const bad=checked.filter(cb=>{const li=cb.closest('li');
       return !validTimeRange(li.querySelector('.review-start').value,li.querySelector('.review-end').value);});
     if(bad.length){$('review-error').textContent='⚠️ Hay '+bad.length+' tramo(s) con hora imposible (ej. inicio 00:00). Corrige la hora o desmárcalo antes de guardar.';
       updateReviewTotals();bad[0].closest('li').scrollIntoView({behavior:'smooth',block:'center'});return;}
     if(!checked.length){$('review-error').textContent='No hay ningún día seleccionado.';return;}
+    const imported={};
     checked.forEach(cb=>{
       const li=cb.closest('li'),day=+cb.dataset.day;
-      state.months[k].days[day]=state.months[k].days[day]||{parts:[]};
-      state.months[k].days[day].parts.push({post:cb.dataset.post,start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value});
+      imported[day]=imported[day]||{day,parts:[]};
+      imported[day].parts.push({post:cb.dataset.post||'PENDIENTE',start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value});
     });
+    state.months[k]=mergeImportedMonth(state.months[k],Object.values(imported));
     view=new Date(y,m-1,1);save();pending=null;$('review').hidden=true;render();
     $('import-status').textContent='✅ Cuadrante guardado en tu móvil.';
   };
@@ -503,4 +569,4 @@ document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();rend
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange};
