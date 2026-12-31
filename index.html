@@ -36,6 +36,13 @@ button.primary{background:#d4af37;color:#111;font-weight:700;border-color:#d4af3
 #review-totals{font-weight:800;color:#d4af37}
 .post-btns{display:inline-flex;gap:4px;flex-wrap:wrap;margin:2px 0}.post-btn{padding:5px 8px;font-size:.78em;font-weight:800}.post-btn.sel{background:#d4af37;color:#111;border-color:#d4af37}
 label.file{display:inline-block;background:#d4af37;color:#111;font-weight:700;padding:11px 16px;border-radius:10px;cursor:pointer}
+.pay-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.pay-box{background:#101623;border:1px solid #26314a;border-radius:10px;padding:10px}
+.pay-box b{display:block;font-size:1.25em;color:#d4af37}
+table.pay{width:100%;border-collapse:collapse;font-size:.92em}
+table.pay td,table.pay th{padding:5px 4px;border-bottom:1px solid #26314a;text-align:right}
+table.pay td:first-child,table.pay th:first-child{text-align:left}
+table.pay tr.total td{font-weight:800;color:#d4af37}
 </style>
 </head>
 <body>
@@ -67,6 +74,24 @@ label.file{display:inline-block;background:#d4af37;color:#111;font-weight:700;pa
 
 <section class="card"><div class="row"><button id="prev-month">‹</button><h2 id="month-title" style="margin:0"></h2><button id="next-month">›</button><span class="spacer"></span><span id="month-summary"></span></div>
 <p><small>Toca un día para editarlo a mano.</small></p><div id="calendar"></div></section>
+
+<section class="card" id="payroll"><h2>💶 ¿Cuánto voy a cobrar?</h2>
+<p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Radioscopia = GARITA/MOSTRADOR; festivo = sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, vacaciones/permisos o conceptos no cargados.</small></p>
+<div class="row">
+<label>Fecha de ingreso <input id="pay-hire" type="date"></label>
+<label>Trienios <input id="pay-trienios" type="number" min="0" max="15" step="1" style="width:5em"></label>
+<label>IRPF % <input id="pay-irpf" type="number" min="0" max="40" step="0.01" style="width:6em"></label>
+<label>Nocturnidad €/h <input id="pay-noct" type="number" min="0" step="0.01" style="width:6em"></label>
+</div>
+<div class="row" style="margin-top:8px">
+<label>Días vacaciones <input id="pay-vac" type="number" min="0" max="31" step="1" style="width:5em"></label>
+<label>Días permiso <input id="pay-permiso" type="number" min="0" max="31" step="1" style="width:5em"></label>
+<label>Cuota sindical € <input id="pay-sindicato" type="number" min="0" step="0.01" style="width:6em"></label>
+</div>
+<div id="pay-summary" style="margin-top:10px"></div>
+<p><button id="pay-detail-btn">Ampliar desglose</button></p>
+<div id="pay-detail" hidden></div>
+</section>
 
 <section class="card" id="editor" hidden><h3 id="editor-title"></h3><div id="editor-parts"></div>
 <p class="row"><button id="add-part">+ Añadir tramo</button><button class="primary" id="save-day">Guardar día</button><button id="free-day">Libre</button></p></section>

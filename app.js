@@ -244,6 +244,151 @@ function validTimeRange(start,end){
   if(start==='00:00')return false;
   const h=hoursOf(start,end);return h>=2&&h<=16;
 }
+/* ---------- Estimador de nómina (lógica verificada feb-nov 2026) ----------
+   Trabajo mes X se cobra en nómina X+1. Umbral ordinario = días activos × 5,335 h.
+   Vacaciones no cuentan en el umbral; permiso retribuido sí cuenta como día activo
+   pero sin pluses de servicio (reduce peligrosidad variable).
+   Constantes 2026 de nóminas reales; 2027 = +3,5% (convenio estatal empresas de
+   seguridad 2026-2030, BOE 18-04-2026: base 1.201,92, peligrosidad mín. 24,93,
+   transporte 142,63, vestuario 116,21, nocturnidad 1,30 €/h, festivo 1,06 €/h,
+   Nochebuena/Nochevieja 86,40 €). 2028 = +4% sobre 2027 (estimación).
+   Nocturnidad: 1,26 €/h en 2026 por hora entre 22:00 y 06:00; si hay 4 o más
+   horas nocturnas en la jornada se paga la jornada entera hasta 8 h (art. 43.g).
+   En las nóminas de Manolo (turno de día) solo consta «Nocturnidad Vac. Disf.»
+   ~0,05 €/día de vacaciones, por eso el precio es editable. */
+const PAY_BASE_2026={base:1161.28,trienio:22.93,peligFija:24.08,transporte:137.81,vestuario:112.28,
+  paga:319.27,extra:10.75,extraPelig:1.31,festivo:1.02,festivoExtra:1.11,radio:0.21,radioExtra:0.23,
+  nocturnidad:1.26,nocheEspecial:83.48,seguro:1.77,
+  peligVariableMes:{28:141.73,29:147.00,30:148.03,31:159.50}};
+function payFactor(year){
+  if(year<=2026)return 1;
+  let f=1.035; // 2027
+  for(let y=2028;y<=year;y++)f*=1.04;
+  return f;
+}
+function payConstants(year){
+  const f=payFactor(year),c={};
+  for(const k in PAY_BASE_2026){
+    if(k==='peligVariableMes'){c[k]={};for(const d in PAY_BASE_2026[k])c[k][d]=PAY_BASE_2026[k][d]*f;}
+    else c[k]=PAY_BASE_2026[k]*f;
+  }
+  return c;
+}
+/* Festivos España + Cataluña (sin festivos locales) */
+const HOLIDAYS={'2026':['01-01','01-06','04-03','04-06','05-01','06-24','08-15','09-11','10-12','11-01','12-06','12-08','12-25','12-26'],
+  '2027':['01-01','01-06','03-26','03-29','05-01','06-24','08-15','09-11','10-12','11-01','12-06','12-08','12-25','12-26']};
+function isFestiveDate(d){
+  const dow=d.getDay();if(dow===0||dow===6)return true;
+  const key=String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  return (HOLIDAYS[d.getFullYear()]||[]).includes(key);
+}
+function estimatePayroll(opts){
+  const{year,month,days}=opts; // month 1-12 = mes trabajado; days {dia:{parts:[{post,start,end}]}}
+  const trienios=Math.max(0,opts.trienios||0),irpfPct=opts.irpfPct!=null?opts.irpfPct:12.5;
+  const vacaciones=Math.max(0,opts.vacaciones||0),permiso=Math.max(0,opts.permiso||0);
+  const sindicato=opts.sindicato!=null?opts.sindicato:14;
+  const payDate=new Date(year,month,1); // mes siguiente
+  const cw=payConstants(year),cp=payConstants(payDate.getFullYear());
+  const noctRate=opts.nocturnidadRate!=null?opts.nocturnidadRate:cw.nocturnidad;
+  const daysInMonth=new Date(year,month,0).getDate();
+  const activeDays=Math.max(0,daysInMonth-vacaciones);
+  const threshold=activeDays*5.335;
+  // Segmentos por minuto en orden cronológico: hasta el umbral = ordinario, resto = extra
+  const parts=[];
+  for(const d of Object.keys(days||{}).map(Number).sort((a,b)=>a-b))
+    for(const p of (days[d].parts||[]))parts.push({day:d,...p});
+  parts.sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start));
+  let totalMin=0;const agg={radioOrd:0,radioExt:0,festOrd:0,festExt:0,noctOrd:0,noctExt:0};
+  const specialNights=new Set();let pendingPosts=0;
+  const segments=[];
+  for(const p of parts){
+    const durMin=Math.round(hoursOf(p.start,p.end)*60);
+    const[sh,sm]=p.start.split(':').map(Number);
+    const startDate=new Date(year,month-1,p.day,sh,sm);
+    const mins=[];
+    let nightOverlap=0;
+    for(let i=0;i<durMin;i++){
+      const t=new Date(startDate.getTime()+i*60000),h=t.getHours();
+      const night=(h>=22||h<6);if(night)nightOverlap++;
+      mins.push({t,night});
+      // Nochebuena / Nochevieja: solape con la noche del 24 / 31 (22:00-06:00)
+      if(night&&t.getMonth()===11&&(t.getDate()===24||t.getDate()===31))specialNights.add(t.getDate());
+      if(night&&t.getMonth()===0&&t.getDate()===1&&h<6)specialNights.add(31);
+      if(night&&t.getMonth()===11&&t.getDate()===25&&h<6)specialNights.add(24);
+    }
+    // >=4h nocturnas: se paga jornada entera hasta 8h (prioriza minutos nocturnos reales)
+    let paidNight=new Set();
+    if(nightOverlap>=240){
+      mins.forEach((m,i)=>{if(m.night&&paidNight.size<480)paidNight.add(i);});
+      for(let i=0;paidNight.size<Math.min(480,durMin)&&i<durMin;i++)paidNight.add(i);
+    }else mins.forEach((m,i)=>{if(m.night)paidNight.add(i);});
+    const radio=(p.post==='GARITA'||p.post==='MOSTRADOR');
+    if(!p.post||p.post==='PENDIENTE')pendingPosts++;
+    mins.forEach((m,i)=>segments.push({fest:isFestiveDate(m.t),radio,noct:paidNight.has(i)}));
+    totalMin+=durMin;
+  }
+  const thresholdMin=Math.round(threshold*60);
+  segments.forEach((s,i)=>{
+    const ext=i>=thresholdMin;
+    if(s.radio)agg[ext?'radioExt':'radioOrd']++;
+    if(s.fest)agg[ext?'festExt':'festOrd']++;
+    if(s.noct)agg[ext?'noctExt':'noctOrd']++;
+  });
+  const totalHours=totalMin/60;
+  const extraHours=Math.max(0,totalHours-threshold);
+  const H=m=>Math.round(m/60*100)/100;
+  const radioOrd=H(agg.radioOrd),radioExt=H(agg.radioExt),festOrd=H(agg.festOrd),festExt=H(agg.festExt);
+  const noctOrd=H(agg.noctOrd),noctExt=H(agg.noctExt);
+  const r2=v=>Math.round(v*100)/100;
+  // Peligrosidad variable: mes completo según días del mes, prorrateada sin vacaciones/permiso
+  const varFull=cw.peligVariableMes[daysInMonth]||cw.peligVariableMes[31];
+  const peligVar=r2(varFull*Math.max(0,daysInMonth-vacaciones-permiso)/daysInMonth);
+  const lines=[];
+  const add=(label,qty,price,amount)=>{if(amount)lines.push({label,qty,price,amount:r2(amount)});};
+  add('Salario Base',1,cp.base,cp.base);
+  add('Antigüedad ('+trienios+' trienio'+(trienios===1?'':'s')+')',trienios,cp.trienio,trienios*cp.trienio);
+  add('Plus Peligrosidad',1,cp.peligFija,cp.peligFija);
+  add('Plus de Transporte',1,cp.transporte,cp.transporte);
+  add('Plus Vestuario',1,cp.vestuario,cp.vestuario);
+  add('Paga Extra Prorrateada',1,cp.paga,cp.paga);
+  add('Plus Peligrosidad Variable',null,null,peligVar);
+  add('Plus Peligr. Prorrateo Extras',null,null,peligVar*0.2727);
+  add('Plus Peligr. Prorrateo Vacac.',null,null,peligVar/11);
+  add('Plus Festivo',festOrd,cw.festivo,festOrd*cw.festivo);
+  add('Plus Radioscopia Básica',radioOrd,cw.radio,radioOrd*cw.radio);
+  add('Plus Nocturnidad',noctOrd,noctRate,noctOrd*noctRate);
+  if(vacaciones>0){ // pluses medios en vacaciones (medias observadas en nómina)
+    const f=payFactor(year);
+    add('Plus Festivo Vac. Disfrutadas',vacaciones,1.24*f,vacaciones*1.24*f);
+    add('Plus Nocturnidad Vac. Disf.',vacaciones,0.05*f,vacaciones*0.05*f);
+    add('Plus Radio Básica Vac. Disf.',vacaciones,0.51*f,vacaciones*0.51*f);
+  }
+  if(specialNights.size)add('Plus Nochebuena/Nochevieja',specialNights.size,cw.nocheEspecial,specialNights.size*cw.nocheEspecial);
+  const extraLinesStart=lines.length;
+  add('Horas Extras Normales',r2(extraHours),cw.extra,extraHours*cw.extra);
+  add('Plus Peligrosidad en Hora Extra',r2(extraHours),cw.extraPelig,extraHours*cw.extraPelig);
+  add('Plus Festivo en Hora Extra',festExt,cw.festivoExtra,festExt*cw.festivoExtra);
+  add('Plus Radioscopia Básica en Hora Extra',radioExt,cw.radioExtra,radioExt*cw.radioExtra);
+  add('Plus Nocturnidad en Hora Extra',noctExt,noctRate,noctExt*noctRate);
+  const gross=r2(lines.reduce((a,l)=>a+l.amount,0));
+  const extrasAmount=r2(lines.slice(extraLinesStart).reduce((a,l)=>a+l.amount,0));
+  const baseCC=r2(gross-extrasAmount+cp.seguro),baseDFP=r2(gross+cp.seguro);
+  const ded=[
+    {label:'Retención a Cuenta del IRPF',qty:irpfPct+' %',price:gross,amount:r2(gross*irpfPct/100)},
+    {label:'Cotización Cont. Comunes',qty:'4,70 %',price:baseCC,amount:r2(baseCC*0.047)},
+    {label:'Cotización D+FP',qty:'1,65 %',price:baseDFP,amount:r2(baseDFP*0.0165)},
+    {label:'Cotización MEI',qty:'0,15 %',price:baseCC,amount:r2(baseCC*0.0015)},
+  ];
+  if(extrasAmount)ded.push({label:'Cotización Horas Extras',qty:'4,70 %',price:extrasAmount,amount:r2(extrasAmount*0.047)});
+  if(sindicato)ded.push({label:'Cuota Sindical',qty:null,price:null,amount:r2(sindicato)});
+  const totalDed=r2(ded.reduce((a,l)=>a+l.amount,0));
+  return{workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
+    daysInMonth,activeDays,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
+    radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
+    specialNights:specialNights.size,pendingPosts,lines,deductions:ded,gross,extrasAmount,
+    ss:r2(totalDed-ded[0].amount-(sindicato||0)),irpf:ded[0].amount,totalDed,net:r2(gross-totalDed)};
+}
+
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
 const fmtDay=d=>d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
@@ -277,6 +422,7 @@ function render(){
   $('calendar').innerHTML=html;
   $('month-summary').textContent=monthLoaded(vk)?(svc+' días de servicio · '+hrs+' horas'):('Sin cuadrante cargado para '+MONTHS[m]+' '+y);
   document.querySelectorAll('.cell[data-day]').forEach(c=>c.onclick=()=>editDay(+c.dataset.day));
+  if(typeof renderPayroll==='function')renderPayroll();
 }
 let editingDay=null;
 function editDay(d){
@@ -570,8 +716,69 @@ async function ocrPhoto(){
   if(!days.length)return{error:'No se detectó ningún servicio con esa rejilla. Reajústala sobre la tabla o sube el PDF.'};
   return{month:null,year:null,days,photo:true};
 }
-document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();render();
+
+/* ---------- UI estimador nómina ---------- */
+const PAY_LS='maz-payroll-v1';
+let paySettings={hire:'',trienios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14};
+try{paySettings={...paySettings,...JSON.parse(localStorage.getItem(PAY_LS)||'{}')};}catch(e){}
+const eur=v=>v.toLocaleString('es-ES',{style:'currency',currency:'EUR'});
+function savePay(){try{localStorage.setItem(PAY_LS,JSON.stringify(paySettings));}catch(e){}}
+function trieniosFromHire(hire,ref){
+  if(!hire)return null;const h=new Date(hire+'T00:00:00');if(isNaN(h))return null;
+  let years=ref.getFullYear()-h.getFullYear();
+  if(ref<new Date(ref.getFullYear(),h.getMonth(),h.getDate()))years--;
+  return Math.max(0,Math.floor(years/3));
+}
+function renderPayroll(){
+  const sum=$('pay-summary');if(!sum)return;
+  const y=view.getFullYear(),m=view.getMonth()+1,vk=keyOf(view);
+  // nocturnidad por defecto según año del mes trabajado si el usuario no la tocó
+  if(paySettings.noct==null)$('pay-noct').value=payConstants(y).nocturnidad.toFixed(2);
+  if(!monthLoaded(vk)){
+    sum.innerHTML='<p>Sin cuadrante cargado para '+MONTHS[m-1]+' '+y+'. Carga la orden de trabajo o el cuadrante de ese mes y te estimo la nómina del mes siguiente.</p>';
+    $('pay-detail').innerHTML='';return;
+  }
+  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,trienios:+paySettings.trienios||0,
+    irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
+    permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0});
+  const payName=MONTHS[est.payMonth-1]+' '+est.payYear;
+  sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
+    est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
+    '<b>'+est.extraHours+' h extras</b>'+(est.noctHours?', '+est.noctHours+' h nocturnas':'')+
+    (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto PENDIENTE: radioscopia no contada en ellos':'')+'</p>'+
+    '<div class="pay-grid">'+
+    '<div class="pay-box">Bruto<b>'+eur(est.gross)+'</b></div>'+
+    '<div class="pay-box">Seguridad Social<b>−'+eur(est.ss)+'</b></div>'+
+    '<div class="pay-box">IRPF ('+paySettings.irpf+'%)<b>−'+eur(est.irpf)+'</b></div>'+
+    '<div class="pay-box">Neto estimado<b>'+eur(est.net)+'</b></div></div>';
+  const row=l=>'<tr><td>'+l.label+'</td><td>'+(l.qty==null?'':l.qty)+'</td><td>'+(l.price==null?'':eur(l.price))+'</td><td>'+eur(l.amount)+'</td></tr>';
+  $('pay-detail').innerHTML='<table class="pay"><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Importe</th></tr>'+
+    est.lines.map(row).join('')+
+    '<tr class="total"><td>Total bruto</td><td></td><td></td><td>'+eur(est.gross)+'</td></tr>'+
+    est.deductions.map(row).join('')+
+    '<tr class="total"><td>Neto estimado</td><td></td><td></td><td>'+eur(est.net)+'</td></tr></table>'+
+    '<p><small>Estimación: la nómina real puede variar por regularizaciones (IRPF, radioscopia, horas), festivos locales y conceptos no cargados en el cuadrante.</small></p>';
+}
+function wirePayroll(){
+  $('pay-hire').value=paySettings.hire||'';$('pay-trienios').value=paySettings.trienios;
+  $('pay-irpf').value=paySettings.irpf;$('pay-vac').value=paySettings.vac;
+  $('pay-permiso').value=paySettings.permiso;$('pay-sindicato').value=paySettings.sindicato;
+  if(paySettings.noct!=null)$('pay-noct').value=paySettings.noct;
+  const upd=()=>{paySettings={hire:$('pay-hire').value,trienios:+$('pay-trienios').value||0,
+    irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
+    permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0};savePay();renderPayroll();};
+  $('pay-hire').addEventListener('input',()=>{
+    const t=trieniosFromHire($('pay-hire').value,new Date(view.getFullYear(),view.getMonth()+1,1));
+    if(t!=null)$('pay-trienios').value=t;upd();});
+  ['pay-trienios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato']
+    .forEach(id=>$(id).addEventListener('input',upd));
+  $('pay-detail-btn').onclick=()=>{
+    const d=$('pay-detail');d.hidden=!d.hidden;
+    $('pay-detail-btn').textContent=d.hidden?'Ampliar desglose':'Ocultar desglose';};
+}
+
+document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();wirePayroll();render();
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate};
