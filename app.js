@@ -1135,7 +1135,18 @@ function trialBanner(){
   return false;
 }
 document.addEventListener('DOMContentLoaded',()=>{
-  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker'in navigator){
+    // Si ya había un SW controlando y entra uno nuevo (actualización),
+    // recargar una sola vez para ver la versión nueva sin cerrar la app.
+    // En la primera instalación no hay controlador previo: no recargar.
+    const hadController=!!navigator.serviceWorker.controller;
+    let reloaded=false;
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{
+      if(hadController&&!reloaded){reloaded=true;location.reload();}
+    });
+    navigator.serviceWorker.register('sw.js',{updateViaCache:'none'})
+      .then(reg=>reg.update()).catch(()=>{});
+  }
   if(trialBanner())return;
   wireEditor();wireImport();wirePayroll();render();
 });
