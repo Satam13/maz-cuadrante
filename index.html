@@ -76,7 +76,7 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <p><small>Toca un día para editarlo a mano.</small></p><div id="calendar"></div></section>
 
 <section class="card" id="payroll"><h2>💶 ¿Cuánto voy a cobrar?</h2>
-<p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Radioscopia = GARITA/MOSTRADOR; festivo = sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, vacaciones/permisos o conceptos no cargados.</small></p>
+<p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Radioscopia = GARITA/MOSTRADOR; festivo = día con asterisco (*) en la orden de trabajo; si subes foto/PDF del cuadrante, sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, vacaciones/permisos o conceptos no cargados.</small></p>
 <div class="row">
 <label>Fecha de ingreso <input id="pay-hire" type="date"></label>
 <label>Trienios <input id="pay-trienios" type="number" min="0" max="15" step="1" style="width:5em"></label>
@@ -88,6 +88,12 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <label>Días permiso <input id="pay-permiso" type="number" min="0" max="31" step="1" style="width:5em"></label>
 <label>Cuota sindical € <input id="pay-sindicato" type="number" min="0" step="0.01" style="width:6em"></label>
 </div>
+<div class="row" style="margin-top:8px">
+<label>Plus de servicio <input id="pay-plus-nombre" type="text" placeholder="Plus de servicio" style="width:11em"></label>
+<label>€/mes <input id="pay-plus-mes" type="number" min="0" step="0.01" style="width:6em"></label>
+<label>€/h <input id="pay-plus-hora" type="number" min="0" step="0.01" style="width:6em"></label>
+</div>
+<p><small>Tus datos (antigüedad, IRPF, nocturnidad, cuota sindical y plus de servicio) quedan guardados en este móvil: no hay que volver a meterlos al reabrir.</small></p>
 <div id="pay-summary" style="margin-top:10px"></div>
 <p><button id="pay-detail-btn">Ampliar desglose</button></p>
 <div id="pay-detail" hidden></div>

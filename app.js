@@ -33,20 +33,24 @@ function parseWorkOrder(items){
   const found={};
   for(const row of rows){
     const text=row.items.sort((a,b)=>a.x-b.x).map(i=>i.n).join(' ');
-    const m=text.match(/^\*?\s*(\d{1,2})\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s+SERVICIO\b/);
+    const m=text.match(/^(\*)?\s*(\d{1,2})\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s+SERVICIO\b/);
     if(!m)continue;
-    const day=+m[1];if(day<1||day>31)continue;
-    const start=m[2].padStart(5,'0'),end=m[3].padStart(5,'0');
+    const day=+m[2];if(day<1||day>31)continue;
+    // Asterisco a la izquierda del día = festivo/fin de semana con plus (fuente autoritativa)
+    const festivo=!!m[1];
+    const start=m[3].padStart(5,'0'),end=m[4].padStart(5,'0');
     const radio=/RADIOSCOPIA/.test(text);
     let suggested=null,choices=null;
     const dur=hoursOf(start,end);
     if(radio&&dur===12)suggested='GARITA';
     else if(radio&&dur===8)suggested='MOSTRADOR';
     else if(!radio)choices=['SALA','RONDAS'];
-    (found[day]=found[day]||[]).push({post:suggested,start,end,pending:!suggested,choices,radio});
+    const entry=found[day]=found[day]||{festivo,parts:[]};
+    entry.festivo=festivo;
+    entry.parts.push({post:suggested,start,end,pending:!suggested,choices,radio});
   }
   const days=Object.keys(found).map(Number).sort((a,b)=>a-b)
-    .map(day=>({day,parts:found[day].sort((a,b)=>a.start.localeCompare(b.start))}));
+    .map(day=>({day,festivo:found[day].festivo,parts:found[day].parts.sort((a,b)=>a.start.localeCompare(b.start))}));
   if(!days.length)return{error:'Es una orden de trabajo pero no se han leído días de servicio.'};
   return{month,year,days,source:'orden',needsPost:true};
 }
@@ -58,10 +62,12 @@ function isWorkOrder(items){
 function mergeImportedMonth(existing,importedDays){
   const out={days:{}};
   const src=(existing&&existing.days)||{};
-  for(const d in src)out.days[d]={parts:src[d].parts.map(p=>({...p}))};
+  for(const d in src){out.days[d]={parts:src[d].parts.map(p=>({...p}))};
+    if(src[d].festivo!=null)out.days[d].festivo=src[d].festivo;}
   for(const d of importedDays){
     const cur=out.days[d.day]&&out.days[d.day].parts.length?out.days[d.day].parts:null;
-    if(!cur){out.days[d.day]={parts:d.parts.map(p=>({post:p.post||'PENDIENTE',start:p.start,end:p.end}))};continue;}
+    if(!cur){out.days[d.day]={parts:d.parts.map(p=>({post:p.post||'PENDIENTE',start:p.start,end:p.end}))};
+      if(d.festivo!=null)out.days[d.day].festivo=d.festivo;continue;}
     const merged=d.parts.map(p=>{
       const match=cur.find(q=>q.start===p.start)||cur.find(q=>q.end===p.end);
       const post=(p.post&&p.post!=='PENDIENTE')?p.post:(match&&match.post?match.post:'PENDIENTE');
@@ -69,7 +75,11 @@ function mergeImportedMonth(existing,importedDays){
     });
     // Conservar tramos existentes que la importación no trae (no perder horarios)
     for(const q of cur)if(!merged.some(p=>p.start===q.start&&p.end===q.end))merged.push({...q});
+    const prevFestivo=out.days[d.day].festivo;
     out.days[d.day]={parts:merged.sort((a,b)=>a.start.localeCompare(b.start))};
+    // Asterisco de la orden manda; importación sin asterisco (foto/PDF) no borra el dato
+    if(d.festivo!=null)out.days[d.day].festivo=d.festivo;
+    else if(prevFestivo!=null)out.days[d.day].festivo=prevFestivo;
   }
   return out;
 }
@@ -296,7 +306,7 @@ function estimatePayroll(opts){
   // Segmentos por minuto en orden cronológico: hasta el umbral = ordinario, resto = extra
   const parts=[];
   for(const d of Object.keys(days||{}).map(Number).sort((a,b)=>a-b))
-    for(const p of (days[d].parts||[]))parts.push({day:d,...p});
+    for(const p of (days[d].parts||[]))parts.push({day:d,festivo:days[d].festivo,...p});
   parts.sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start));
   let totalMin=0;const agg={radioOrd:0,radioExt:0,festOrd:0,festExt:0,noctOrd:0,noctExt:0};
   const specialNights=new Set();let pendingPosts=0;
@@ -324,7 +334,8 @@ function estimatePayroll(opts){
     }else mins.forEach((m,i)=>{if(m.night)paidNight.add(i);});
     const radio=(p.post==='GARITA'||p.post==='MOSTRADOR');
     if(!p.post||p.post==='PENDIENTE')pendingPosts++;
-    mins.forEach((m,i)=>segments.push({fest:isFestiveDate(m.t),radio,noct:paidNight.has(i)}));
+    // festivo del asterisco (orden) es autoritativo; sin ese dato, inferir por calendario
+    mins.forEach((m,i)=>segments.push({fest:p.festivo!=null?!!p.festivo:isFestiveDate(m.t),radio,noct:paidNight.has(i)}));
     totalMin+=durMin;
   }
   const thresholdMin=Math.round(threshold*60);
@@ -364,6 +375,11 @@ function estimatePayroll(opts){
     add('Plus Radio Básica Vac. Disf.',vacaciones,0.51*f,vacaciones*0.51*f);
   }
   if(specialNights.size)add('Plus Nochebuena/Nochevieja',specialNights.size,cw.nocheEspecial,specialNights.size*cw.nocheEspecial);
+  // Plus de servicio personalizable (persistente en el móvil): €/mes y/o €/h trabajada
+  const plusName=(opts.plusServicioNombre||'Plus de servicio').trim()||'Plus de servicio';
+  const plusMes=Math.max(0,opts.plusServicioMes||0),plusHora=Math.max(0,opts.plusServicioHora||0);
+  if(plusMes)add(plusName,1,plusMes,plusMes);
+  if(plusHora)add(plusName+' (por hora)',r2(totalHours),plusHora,totalHours*plusHora);
   const extraLinesStart=lines.length;
   add('Horas Extras Normales',r2(extraHours),cw.extra,extraHours*cw.extra);
   add('Plus Peligrosidad en Hora Extra',r2(extraHours),cw.extraPelig,extraHours*cw.extraPelig);
@@ -450,7 +466,10 @@ function wireEditor(){
     const parts=[...document.querySelectorAll('#editor-parts .part')].map(r=>({
       post:r.querySelector('.p-post').value,start:r.querySelector('.p-start').value||'06:00',end:r.querySelector('.p-end').value||'18:00'}));
     const vk=keyOf(view);state.months[vk]=state.months[vk]||{days:{}};
-    if(parts.length)state.months[vk].days[editingDay]={parts};else delete state.months[vk].days[editingDay];
+    const prevFestivo=state.months[vk].days[editingDay]&&state.months[vk].days[editingDay].festivo;
+    if(parts.length){state.months[vk].days[editingDay]={parts};
+      if(prevFestivo!=null)state.months[vk].days[editingDay].festivo=prevFestivo;}
+    else delete state.months[vk].days[editingDay];
     save();$('editor').hidden=true;render();
   };
   $('free-day').onclick=()=>{const vk=keyOf(view);if(state.months[vk])delete state.months[vk].days[editingDay];save();$('editor').hidden=true;render();};
@@ -511,7 +530,7 @@ function showReview(res,sourceLabel){
     const postBtns=res.source==='orden'
       ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
       :part.post;
-    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"> <b>Día '+d.day+'</b>: </label>'+postBtns+' '+
+    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"'+(d.festivo!=null?' data-festivo="'+(d.festivo?'1':'0')+'"':'')+'> <b>Día '+d.day+(d.festivo?' *':'')+'</b>'+(d.festivo?' (festivo)':'')+': </label>'+postBtns+' '+
       '<input type="time" class="review-start" value="'+part.start+'">–<input type="time" class="review-end" value="'+part.end+'">'+
       ((part.uncertain||bad)?' ⚠️':'')+'</li>';
   }
@@ -543,6 +562,7 @@ function wireImport(){
     checked.forEach(cb=>{
       const li=cb.closest('li'),day=+cb.dataset.day;
       imported[day]=imported[day]||{day,parts:[]};
+      if(cb.dataset.festivo!=null)imported[day].festivo=cb.dataset.festivo==='1';
       imported[day].parts.push({post:cb.dataset.post||'PENDIENTE',start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value});
     });
     state.months[k]=mergeImportedMonth(state.months[k],Object.values(imported));
@@ -719,7 +739,8 @@ async function ocrPhoto(){
 
 /* ---------- UI estimador nómina ---------- */
 const PAY_LS='maz-payroll-v1';
-let paySettings={hire:'',trienios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14};
+let paySettings={hire:'',trienios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
+  plusNombre:'Plus de servicio',plusMes:0,plusHora:0};
 try{paySettings={...paySettings,...JSON.parse(localStorage.getItem(PAY_LS)||'{}')};}catch(e){}
 const eur=v=>v.toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 function savePay(){try{localStorage.setItem(PAY_LS,JSON.stringify(paySettings));}catch(e){}}
@@ -740,7 +761,9 @@ function renderPayroll(){
   }
   const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,trienios:+paySettings.trienios||0,
     irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
-    permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0});
+    permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0,
+    plusServicioNombre:paySettings.plusNombre,plusServicioMes:+paySettings.plusMes||0,
+    plusServicioHora:+paySettings.plusHora||0});
   const payName=MONTHS[est.payMonth-1]+' '+est.payYear;
   sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
@@ -751,7 +774,8 @@ function renderPayroll(){
     '<div class="pay-box">Seguridad Social<b>−'+eur(est.ss)+'</b></div>'+
     '<div class="pay-box">IRPF ('+paySettings.irpf+'%)<b>−'+eur(est.irpf)+'</b></div>'+
     '<div class="pay-box">Neto estimado<b>'+eur(est.net)+'</b></div></div>';
-  const row=l=>'<tr><td>'+l.label+'</td><td>'+(l.qty==null?'':l.qty)+'</td><td>'+(l.price==null?'':eur(l.price))+'</td><td>'+eur(l.amount)+'</td></tr>';
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const row=l=>'<tr><td>'+esc(l.label)+'</td><td>'+(l.qty==null?'':l.qty)+'</td><td>'+(l.price==null?'':eur(l.price))+'</td><td>'+eur(l.amount)+'</td></tr>';
   $('pay-detail').innerHTML='<table class="pay"><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Importe</th></tr>'+
     est.lines.map(row).join('')+
     '<tr class="total"><td>Total bruto</td><td></td><td></td><td>'+eur(est.gross)+'</td></tr>'+
@@ -764,13 +788,18 @@ function wirePayroll(){
   $('pay-irpf').value=paySettings.irpf;$('pay-vac').value=paySettings.vac;
   $('pay-permiso').value=paySettings.permiso;$('pay-sindicato').value=paySettings.sindicato;
   if(paySettings.noct!=null)$('pay-noct').value=paySettings.noct;
+  $('pay-plus-nombre').value=paySettings.plusNombre||'Plus de servicio';
+  $('pay-plus-mes').value=paySettings.plusMes||0;$('pay-plus-hora').value=paySettings.plusHora||0;
   const upd=()=>{paySettings={hire:$('pay-hire').value,trienios:+$('pay-trienios').value||0,
     irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
-    permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0};savePay();renderPayroll();};
+    permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0,
+    plusNombre:$('pay-plus-nombre').value,plusMes:+$('pay-plus-mes').value||0,
+    plusHora:+$('pay-plus-hora').value||0};savePay();renderPayroll();};
   $('pay-hire').addEventListener('input',()=>{
     const t=trieniosFromHire($('pay-hire').value,new Date(view.getFullYear(),view.getMonth()+1,1));
     if(t!=null)$('pay-trienios').value=t;upd();});
-  ['pay-trienios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato']
+  ['pay-trienios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato',
+   'pay-plus-nombre','pay-plus-mes','pay-plus-hora']
     .forEach(id=>$(id).addEventListener('input',upd));
   $('pay-detail-btn').onclick=()=>{
     const d=$('pay-detail');d.hidden=!d.hidden;
