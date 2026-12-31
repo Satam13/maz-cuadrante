@@ -33,6 +33,17 @@ function parseWorkOrder(items){
   const found={};
   for(const row of rows){
     const text=row.items.sort((a,b)=>a.x-b.x).map(i=>i.n).join(' ');
+    // Ausencias: «2 VACACIONES Vacaciones 0,00»,
+    // «12 00:00-23:59 ABSENTISMO Permiso Retribuido (...) 0,00», baja/IT propia.
+    // OJO: «Permiso Retribuido (Enfermedad Familiar)» es permiso, NO baja.
+    const am=text.match(/^(\*)?\s*(\d{1,2})\s+(?:\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s+)?(VACACIONES|ABSENTISMO|PERMISO|BAJA|INCAPACIDAD)\b(.*)$/);
+    if(am&&+am[2]>=1&&+am[2]<=31){
+      let tipo=null;
+      if(am[3]==='VACACIONES')tipo='vac';
+      else if(/PERMISO\s+RETRIBUIDO/.test(text)||am[3]==='PERMISO')tipo='permiso';
+      else if(am[3]==='BAJA'||am[3]==='INCAPACIDAD'||/\bBAJA\b|INCAPACIDAD|\bIT\b|ENFERMEDAD/.test(am[4]||''))tipo='baja';
+      if(tipo){const e=found[+am[2]]=found[+am[2]]||{parts:[]};e.festivo=!!am[1];e.tipo=tipo;continue;}
+    }
     const m=text.match(/^(\*)?\s*(\d{1,2})\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s+SERVICIO\b/);
     if(!m)continue;
     const day=+m[2];if(day<1||day>31)continue;
@@ -46,25 +57,29 @@ function parseWorkOrder(items){
     else if(radio&&dur===8)suggested='MOSTRADOR';
     else if(!radio)choices=['SALA','RONDAS'];
     const entry=found[day]=found[day]||{festivo,parts:[]};
-    entry.festivo=festivo;
+    entry.festivo=festivo;delete entry.tipo;
     entry.parts.push({post:suggested,start,end,pending:!suggested,choices,radio});
   }
   const days=Object.keys(found).map(Number).sort((a,b)=>a-b)
-    .map(day=>({day,festivo:found[day].festivo,parts:found[day].parts.sort((a,b)=>a.start.localeCompare(b.start))}));
-  if(!days.length)return{error:'Es una orden de trabajo pero no se han leído días de servicio.'};
+    .map(day=>({day,festivo:found[day].festivo,tipo:found[day].tipo||null,parts:found[day].parts.sort((a,b)=>a.start.localeCompare(b.start))}));
+  if(!days.length)return{error:'Es una orden de trabajo pero no se han leído días de servicio ni ausencias.'};
   return{month,year,days,source:'orden',needsPost:true};
 }
 function isWorkOrder(items){
   const j=items.map(i=>norm(i.text)).join(' ');
   return (/ORDEN\s+TRABAJO/.test(j)||(/\bDIA\b/.test(j)&&/HORARIO/.test(j)&&/SITUACION/.test(j)))
-    &&/SERVICIO/.test(j)&&/LIBRE/.test(j);
+    &&(/SERVICIO/.test(j)||/VACACIONES|ABSENTISMO/.test(j))&&(/LIBRE/.test(j)||/VACACIONES|ABSENTISMO/.test(j));
 }
 function mergeImportedMonth(existing,importedDays){
   const out={days:{}};
   const src=(existing&&existing.days)||{};
-  for(const d in src){out.days[d]={parts:src[d].parts.map(p=>({...p}))};
-    if(src[d].festivo!=null)out.days[d].festivo=src[d].festivo;}
+  for(const d in src){out.days[d]={parts:(src[d].parts||[]).map(p=>({...p}))};
+    if(src[d].festivo!=null)out.days[d].festivo=src[d].festivo;
+    if(src[d].tipo)out.days[d].tipo=src[d].tipo;}
   for(const d of importedDays){
+    if(d.tipo&&!(d.parts&&d.parts.length)){ // ausencia detectada manda sobre servicio previo
+      out.days[d.day]={parts:[],tipo:d.tipo};
+      if(d.festivo!=null)out.days[d.day].festivo=d.festivo;continue;}
     const cur=out.days[d.day]&&out.days[d.day].parts.length?out.days[d.day].parts:null;
     if(!cur){out.days[d.day]={parts:d.parts.map(p=>({post:p.post||'PENDIENTE',start:p.start,end:p.end}))};
       if(d.festivo!=null)out.days[d.day].festivo=d.festivo;continue;}
@@ -92,12 +107,14 @@ function parseItems(items){
   const mm=joined.match(new RegExp('('+MONTHS.join('|')+')\\D{0,3}(20\\d\\d)','i'));
   if(mm){month=MONTHS.indexOf(mm[1].toLowerCase())+1;year=+mm[2];}
   // Filas por etiqueta
-  const rowDefs=[['GARITA',/GARITA/],['MOSTRADOR',/MOSTRADOR/],['SALA',/SALA/],['RONDAS',/RONDAS/],['_TIRO',/TIRO/],['_FORM',/FORMACION/],['_BAJA',/BAJA|VACACIONES/]];
+  const rowDefs=[['GARITA',/GARITA/],['MOSTRADOR',/MOSTRADOR/],['SALA',/SALA/],['RONDAS',/RONDAS/],['_TIRO',/TIRO/],['_FORM',/FORMACION/],['_VAC',/VACACIONES/],['_PERM',/PERMISO/],['_BAJA',/BAJA|INCAPACIDAD/]];
   const rows=[];
   for(const[post,re]of rowDefs){
     const hits=its.filter(i=>re.test(i.n)&&!/DESCANSO/.test(i.n));
     if(hits.length){const h=hits.sort((a,b)=>a.x-b.x)[0];rows.push({post,y:h.y,x:h.x});}
   }
+  // Etiqueta combinada tipo «BAJA/VACACIONES»: una sola fila, no se puede separar
+  for(let i=rows.length-1;i>0;i--)if(Math.abs(rows[i].y-rows[i-1].y)<=2.5&&rows[i].post.startsWith('_')&&rows[i-1].post.startsWith('_'))rows.splice(i-1,1);
   rows.sort((a,b)=>a.y-b.y);
   if(!rows.length)return{error:'No se han encontrado los puestos (GARITA, MOSTRADOR, SALA, RONDAS).'};
   const topY=rows[0].y;
@@ -137,9 +154,24 @@ function parseItems(items){
     else{start=uniq[0];end=DEFAULT_TIMES[c.post][1];}
     (found[c.day]=found[c.day]||[]).push({post:c.post,start,end});
   }
-  const days=Object.keys(found).map(Number).sort((a,b)=>a-b).map(day=>{
-    const parts=found[day].sort((a,b)=>a.start.localeCompare(b.start));
-    return{day,parts};
+  // Filas VACACIONES/PERMISO/BAJA del cuadrante: celdas marcadas (X, horas o número)
+  const absences={};
+  for(const band of bands){
+    if(!['_VAC','_PERM','_BAJA'].includes(band.post))continue;
+    const tipo=band.post==='_VAC'?'vac':band.post==='_PERM'?'permiso':'baja';
+    for(const it of its){
+      if(it.y<band.y0||it.y>=band.y1)continue;
+      if(!/^(X|✓|\d{1,2}([:.]\d{2})?)$/.test(it.n.replace(/\s/g,'')))continue;
+      let best=null,bd=1e9;
+      for(const d of dayCols){const dd=Math.abs(d.x-it.x);if(dd<bd){bd=dd;best=d;}}
+      if(!best||bd>colW*0.9)continue;
+      if(!found[+best.n])absences[+best.n]=tipo;
+    }
+  }
+  const allDays=[...new Set([...Object.keys(found),...Object.keys(absences)].map(Number))].sort((a,b)=>a-b);
+  const days=allDays.map(day=>{
+    const parts=(found[day]||[]).sort((a,b)=>a.start.localeCompare(b.start));
+    return{day,tipo:parts.length?null:(absences[day]||null),parts};
   });
   if(!days.length)return{error:'Se leyeron los puestos pero ninguna hora. Revisa el archivo o mete los días a mano.'};
   return{month,year,days};
@@ -158,9 +190,16 @@ function todayStatus(now,months){
   const k=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   if(!Object.prototype.hasOwnProperty.call(months,k))return{kind:'not-loaded',month:MONTHS[now.getMonth()],year:now.getFullYear()};
   const t=months[k].days[now.getDate()];
-  return t&&t.parts&&t.parts.length?{kind:'work',parts:t.parts}:{kind:'free'};
+  if(t&&t.parts&&t.parts.length)return{kind:'work',parts:t.parts};
+  if(t&&t.tipo)return{kind:'absence',tipo:t.tipo};
+  return{kind:'free'};
 }
 
+const TIPO_LABEL={vac:'VACACIONES',permiso:'PERMISO RETRIBUIDO',baja:'BAJA'};
+const TIPO_SHORT={vac:'VAC',permiso:'PERM',baja:'BAJA'};
+function absenceCounts(days){const c={vac:0,permiso:0,baja:0};
+  for(const d in (days||{}))if(days[d].tipo&&c[days[d].tipo]!=null)c[days[d].tipo]++;
+  return c;}
 /* ---------- Foto: detección especializada de rejilla Securitas ---------- */
 function median(a){const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
 function defaultGeometry(W,H){return{x0:W*0.137,cw:W*0.0266,y0:H*0.31,rh:H*0.06,slope:0,xref:W*0.137,W,H};}
@@ -318,7 +357,10 @@ function estimatePayroll(opts){
   const{year,month,days}=opts; // month 1-12 = mes trabajado; days {dia:{parts:[{post,start,end}]}}
   const irpfPct=opts.irpfPct!=null?opts.irpfPct:12.5;
   const pagasProrrateadas=opts.pagasProrrateadas!==false;
-  const vacaciones=Math.max(0,opts.vacaciones||0),permiso=Math.max(0,opts.permiso||0);
+  const detected=absenceCounts(days);
+  const vacaciones=Math.max(0,opts.vacaciones!=null?opts.vacaciones:detected.vac),
+        permiso=Math.max(0,opts.permiso!=null?opts.permiso:detected.permiso),
+        baja=Math.max(0,opts.baja!=null?opts.baja:detected.baja);
   const sindicato=opts.sindicato!=null?opts.sindicato:14;
   const payDate=new Date(year,month,1); // mes siguiente
   const cw=payConstants(year),cp=payConstants(payDate.getFullYear());
@@ -330,7 +372,7 @@ function estimatePayroll(opts){
   const prorrateo=pagaExtra*3/12;
   const noctRate=opts.nocturnidadRate!=null?opts.nocturnidadRate:cw.nocturnidad;
   const daysInMonth=new Date(year,month,0).getDate();
-  const activeDays=Math.max(0,daysInMonth-vacaciones);
+  const activeDays=Math.max(0,daysInMonth-vacaciones-baja); // baja: día no activo, sin pluses de servicio
   const threshold=activeDays*5.335;
   // Segmentos por minuto en orden cronológico: hasta el umbral = ordinario, resto = extra
   const parts=[];
@@ -382,7 +424,7 @@ function estimatePayroll(opts){
   const r2=v=>Math.round(v*100)/100;
   // Peligrosidad variable: mes completo según días del mes, prorrateada sin vacaciones/permiso
   const varFull=cw.peligVariableMes[daysInMonth]||cw.peligVariableMes[31];
-  const peligVar=r2(varFull*Math.max(0,daysInMonth-vacaciones-permiso)/daysInMonth);
+  const peligVar=r2(varFull*Math.max(0,daysInMonth-vacaciones-permiso-baja)/daysInMonth);
   const lines=[];
   const add=(label,qty,price,amount)=>{if(amount)lines.push({label,qty,price,amount:r2(amount)});};
   add('Salario Base',1,cp.base,cp.base);
@@ -407,7 +449,7 @@ function estimatePayroll(opts){
   // Plus de servicio personalizable (persistente en el móvil): €/mes y/o €/h trabajada
   const plusName=(opts.plusServicioNombre||'Plus de servicio').trim()||'Plus de servicio';
   const plusMes=Math.max(0,opts.plusServicioMes||0),plusHora=Math.max(0,opts.plusServicioHora||0);
-  if(plusMes)add(plusName,1,plusMes,plusMes);
+  if(plusMes)add(plusName,1,plusMes,plusMes*Math.max(0,daysInMonth-baja)/daysInMonth); // sin plus de servicio los días de baja
   if(plusHora)add(plusName+' (por hora)',r2(totalHours),plusHora,totalHours*plusHora);
   // Responsable de equipo (art. 43.d): 10% sueldo base año trabajado /162 por hora efectiva
   const respRate=cw.base/162*0.10;
@@ -439,7 +481,7 @@ function estimatePayroll(opts){
     extraPay={name:names[payDate.getMonth()+1],gross:r2(pagaExtra),
       irpf:r2(pagaExtra*irpfPct/100),net:r2(pagaExtra*(1-irpfPct/100))};
   }
-  return{quinquenios,seniority,pagasProrrateadas,prorrateo:r2(prorrateo),extraPay,workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
+  return{vacaciones,permiso,baja,detected,quinquenios,seniority,pagasProrrateadas,prorrateo:r2(prorrateo),extraPay,workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
     daysInMonth,activeDays,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
     radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
     specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,lines,deductions:ded,gross,extrasAmount,
@@ -461,7 +503,9 @@ function render(){
   if(st.kind==='work'){
     $('today-post').textContent=st.parts.map(p=>p.post).join(' + ');
     $('today-detail').textContent=shiftText(st.parts)+' · '+restText(now.getDate(),st.parts);
-  }else if(st.kind==='free'){$('today-post').textContent='LIBRAS';$('today-detail').textContent='Hoy no trabajas.';}
+  }else if(st.kind==='absence'){$('today-post').textContent=TIPO_LABEL[st.tipo]||'AUSENCIA';
+    $('today-detail').textContent=st.tipo==='vac'?'Hoy estás de vacaciones.':st.tipo==='permiso'?'Hoy tienes permiso retribuido.':'Hoy estás de baja.';}
+  else if(st.kind==='free'){$('today-post').textContent='LIBRAS';$('today-detail').textContent='Hoy no trabajas.';}
   else{$('today-post').textContent='SIN CUADRANTE';$('today-detail').textContent='Sin cuadrante cargado para '+st.month+' '+st.year+'. Sube el PDF o la foto de ese mes para ver tu puesto de hoy.';}
   // Calendario
   const y=view.getFullYear(),m=view.getMonth(),vk=keyOf(view),vd=monthData(vk);
@@ -474,10 +518,12 @@ function render(){
     let inner='<span class="dnum">'+d+'</span>';
     if(e&&e.parts.length){svc++;hrs+=e.parts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
       inner+='<span class="dpost">'+e.parts.map(p=>p.post.slice(0,4)).join('+')+'</span><span class="dtime">'+e.parts[0].start+'–'+e.parts[e.parts.length-1].end+'</span>';}
-    html+='<button class="cell'+(e&&e.parts.length?' work':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
+    else if(e&&e.tipo)inner+='<span class="dpost absence">'+(TIPO_SHORT[e.tipo]||e.tipo)+'</span>';
+    html+='<button class="cell'+(e&&e.parts.length?' work':e&&e.tipo?' absence':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
   }
   $('calendar').innerHTML=html;
-  $('month-summary').textContent=monthLoaded(vk)?(svc+' días de servicio · '+hrs+' horas'):('Sin cuadrante cargado para '+MONTHS[m]+' '+y);
+  const ac=absenceCounts(vd.days),absTxt=[ac.vac?ac.vac+' vac':null,ac.permiso?ac.permiso+' permiso':null,ac.baja?ac.baja+' baja':null].filter(Boolean).join(' · ');
+  $('month-summary').textContent=monthLoaded(vk)?(svc+' días de servicio · '+hrs+' horas'+(absTxt?' · '+absTxt:'')):('Sin cuadrante cargado para '+MONTHS[m]+' '+y);
   document.querySelectorAll('.cell[data-day]').forEach(c=>c.onclick=()=>editDay(+c.dataset.day));
   if(typeof renderPayroll==='function')renderPayroll();
 }
@@ -520,6 +566,7 @@ function wireEditor(){
     const now=new Date(),st=todayStatus(now,state.months);
     $('simulate-out').textContent=st.kind==='work'?
       '🔔 05:00 — Hoy '+shiftText(st.parts)+'. '+restText(now.getDate(),st.parts):
+      st.kind==='absence'?'🔔 05:00 — Hoy '+(TIPO_LABEL[st.tipo]||'ausencia').toLowerCase()+': no suena aviso de puesto.':
       st.kind==='free'?'🔔 05:00 — Hoy libras: no suena ningún aviso.':
       '🔔 05:00 — Sin cuadrante cargado para '+st.month+': carga ese mes para recibir el aviso.';
   };
@@ -549,9 +596,12 @@ function updateReviewTotals(){
     if(cb.checked&&ok){days.add(+cb.dataset.day);hrs+=hoursOf(st,en);}
     else if(cb.checked&&!ok)invalid++;
   }
+  const abs=[...document.querySelectorAll('.review-absence:checked')];
+  const absC={vac:0,permiso:0,baja:0};abs.forEach(cb=>absC[cb.dataset.tipo]++);
+  const absTxt=[absC.vac?absC.vac+' vacaciones':null,absC.permiso?absC.permiso+' permiso':null,absC.baja?absC.baja+' baja':null].filter(Boolean).join(' · ');
   const el=$('review-totals');if(!el)return;
   const pend=rows.filter(cb=>cb.checked&&!cb.dataset.post).length;
-  el.textContent='Seleccionado: '+days.size+' días · '+(Math.round(hrs*10)/10)+' horas'+
+  el.textContent='Seleccionado: '+days.size+' días · '+(Math.round(hrs*10)/10)+' horas'+(absTxt?' · '+absTxt:'')+
     (pend?' · '+pend+' tramo(s) sin puesto (se guardarán como PENDIENTE)':'')+
     (invalid?' · ⚠️ '+invalid+' tramo(s) con hora imposible (ej. 00:00): corrige la hora o desmárcalo, no se guardará así.':'');
 }
@@ -566,7 +616,12 @@ function showReview(res,sourceLabel){
   html+='<p id="review-totals"></p>';
   html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
     '<label>Año <input id="review-year" type="number" value="'+yr+'" style="width:6em"></label></p><ul class="review-list">';
-  for(const d of res.days)for(const part of d.parts){
+  for(const d of res.days){
+   if(d.tipo&&!d.parts.length){
+    html+='<li><label><input type="checkbox" class="review-absence" checked data-day="'+d.day+'" data-tipo="'+d.tipo+'"'+(d.festivo!=null?' data-festivo="'+(d.festivo?'1':'0')+'"':'')+'> <b>Día '+d.day+(d.festivo?' *':'')+'</b>'+(d.festivo?' (festivo)':'')+': '+(TIPO_LABEL[d.tipo]||d.tipo)+'</label></li>';
+    continue;
+   }
+   for(const part of d.parts){
     const bad=!validTimeRange(part.start,part.end);
     const postBtns=res.source==='orden'
       ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
@@ -574,10 +629,11 @@ function showReview(res,sourceLabel){
     html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"'+(d.festivo!=null?' data-festivo="'+(d.festivo?'1':'0')+'"':'')+'> <b>Día '+d.day+(d.festivo?' *':'')+'</b>'+(d.festivo?' (festivo)':'')+': </label>'+postBtns+' '+
       '<input type="time" class="review-start" value="'+part.start+'">–<input type="time" class="review-end" value="'+part.end+'">'+
       ((part.uncertain||bad)?' ⚠️':'')+'</li>';
+   }
   }
   html+='</ul><p class="err" id="review-error"></p>';
   $('review-body').innerHTML=html;$('review-confirm').hidden=false;
-  box.querySelectorAll('.review-part,.review-start,.review-end').forEach(el=>el.addEventListener('input',updateReviewTotals));
+  box.querySelectorAll('.review-part,.review-absence,.review-start,.review-end').forEach(el=>el.addEventListener('input',updateReviewTotals));
   box.querySelectorAll('.post-btn').forEach(btn=>btn.onclick=()=>{
     const li=btn.closest('li');
     li.querySelectorAll('.post-btn').forEach(b=>b.classList.toggle('sel',b===btn));
@@ -594,17 +650,23 @@ function wireImport(){
     const m=+$('review-month').value,y=+$('review-year').value||view.getFullYear();
     const k=y+'-'+String(m).padStart(2,'0');
     const checked=[...document.querySelectorAll('.review-part:checked')];
+    const checkedAbs=[...document.querySelectorAll('.review-absence:checked')];
     const bad=checked.filter(cb=>{const li=cb.closest('li');
       return !validTimeRange(li.querySelector('.review-start').value,li.querySelector('.review-end').value);});
     if(bad.length){$('review-error').textContent='⚠️ Hay '+bad.length+' tramo(s) con hora imposible (ej. inicio 00:00). Corrige la hora o desmárcalo antes de guardar.';
       updateReviewTotals();bad[0].closest('li').scrollIntoView({behavior:'smooth',block:'center'});return;}
-    if(!checked.length){$('review-error').textContent='No hay ningún día seleccionado.';return;}
+    if(!checked.length&&!checkedAbs.length){$('review-error').textContent='No hay ningún día seleccionado.';return;}
     const imported={};
     checked.forEach(cb=>{
       const li=cb.closest('li'),day=+cb.dataset.day;
       imported[day]=imported[day]||{day,parts:[]};
       if(cb.dataset.festivo!=null)imported[day].festivo=cb.dataset.festivo==='1';
       imported[day].parts.push({post:cb.dataset.post||'PENDIENTE',start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value});
+    });
+    checkedAbs.forEach(cb=>{
+      const day=+cb.dataset.day;
+      imported[day]={day,parts:[],tipo:cb.dataset.tipo};
+      if(cb.dataset.festivo!=null)imported[day].festivo=cb.dataset.festivo==='1';
     });
     state.months[k]=mergeImportedMonth(state.months[k],Object.values(imported));
     view=new Date(y,m-1,1);save();pending=null;$('review').hidden=true;render();
@@ -810,7 +872,19 @@ function renderPayroll(){
     $('pay-detail').innerHTML='';return;
   }
   updateAntiguedadInfo();
-  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,hireDate:paySettings.hire,
+  // Ausencias detectadas de la orden/cuadrante: rellenan vac/permiso (editables)
+  const det=absenceCounts(monthData(vk).days);
+  const detSig=vk+'|'+det.vac+'|'+det.permiso+'|'+det.baja;
+  if((det.vac||det.permiso||det.baja)&&paySettings.autoAbsenceSig!==detSig&&paySettings.manualAbsenceMonth!==vk){
+    paySettings.vac=det.vac;paySettings.permiso=det.permiso;paySettings.autoAbsenceSig=detSig;
+    $('pay-vac').value=det.vac;$('pay-permiso').value=det.permiso;savePay();
+  }
+  const absInfo=$('pay-absence-info');
+  if(absInfo)absInfo.innerHTML=(det.vac||det.permiso||det.baja)?
+    'Detectado de la orden: '+[det.vac?det.vac+' días de vacaciones':null,det.permiso?det.permiso+' días de permiso retribuido':null,det.baja?det.baja+' días de baja':null].filter(Boolean).join(', ')+
+    '. Campos de vacaciones/permiso rellenados automáticamente; puedes corregirlos.'+
+    (det.baja?' <b>Baja:</b> sin pluses de servicio esos días; la prestación de IT <b>no</b> está calculada en esta estimación (no se inventa importe), así que el neto real variará.':''):'';
+  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,baja:det.baja,hireDate:paySettings.hire,
     quinquenios:+paySettings.quinquenios||0,pagasProrrateadas:paySettings.pagasProrrateadas!==false,
     irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
     permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0,
@@ -849,7 +923,10 @@ function wirePayroll(){
   $('pay-plus-nombre').value=paySettings.plusNombre||'Plus de servicio';
   $('pay-plus-mes').value=paySettings.plusMes||0;$('pay-plus-hora').value=paySettings.plusHora||0;
   $('pay-responsable').checked=!!paySettings.responsable;
-  const upd=()=>{paySettings={hire:$('pay-hire').value,quinquenios:+$('pay-quinquenios').value||0,
+  const upd=e=>{const manualAbs=e&&e.target&&['pay-vac','pay-permiso'].includes(e.target.id);
+    paySettings={...paySettings,autoAbsenceSig:paySettings.autoAbsenceSig,
+    manualAbsenceMonth:manualAbs?keyOf(view):paySettings.manualAbsenceMonth,
+    hire:$('pay-hire').value,quinquenios:+$('pay-quinquenios').value||0,
     pagasProrrateadas:$('pay-pagas-prorrateadas').checked,
     irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
     permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0,
@@ -871,4 +948,4 @@ document.addEventListener('DOMContentLoaded',()=>{wireEditor();wireImport();wire
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire};
