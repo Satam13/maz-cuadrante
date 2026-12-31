@@ -37,8 +37,13 @@ function parseWorkOrder(items){
     if(!m)continue;
     const day=+m[1];if(day<1||day>31)continue;
     const start=m[2].padStart(5,'0'),end=m[3].padStart(5,'0');
-    const suggested=(start==='06:00'&&end==='14:00')?'MOSTRADOR':null;
-    (found[day]=found[day]||[]).push({post:suggested,start,end,pending:!suggested});
+    const radio=/RADIOSCOPIA/.test(text);
+    let suggested=null,choices=null;
+    const dur=hoursOf(start,end);
+    if(radio&&dur===12)suggested='GARITA';
+    else if(radio&&dur===8)suggested='MOSTRADOR';
+    else if(!radio)choices=['SALA','RONDAS'];
+    (found[day]=found[day]||[]).push({post:suggested,start,end,pending:!suggested,choices,radio});
   }
   const days=Object.keys(found).map(Number).sort((a,b)=>a-b)
     .map(day=>({day,parts:found[day].sort((a,b)=>a.start.localeCompare(b.start))}));
@@ -351,14 +356,14 @@ function showReview(res,sourceLabel){
   const mName=res.month?MONTHS[res.month-1]:MONTHS[view.getMonth()];
   const yr=res.year||view.getFullYear();
   let html='<p>'+sourceLabel+' · '+res.days.length+' días detectados. Desmarca lo que sobre; ⚠️ = dudoso, revísalo. Puedes corregir las horas.</p>';
-  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Toca el puesto de cada día (el 06:00–14:00 viene sugerido como MOSTRADOR). Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>';
+  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Con radioscopia ya viene puesto: 12 horas = GARITA (día o noche) y 8 horas = MOSTRADOR. Sin radioscopia solo tienes que elegir SALA o RONDAS. Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>';
   html+='<p id="review-totals"></p>';
   html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
     '<label>Año <input id="review-year" type="number" value="'+yr+'" style="width:6em"></label></p><ul class="review-list">';
   for(const d of res.days)for(const part of d.parts){
     const bad=!validTimeRange(part.start,part.end);
     const postBtns=res.source==='orden'
-      ?'<span class="post-btns">'+POSTS.map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
+      ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
       :part.post;
     html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"> <b>Día '+d.day+'</b>: </label>'+postBtns+' '+
       '<input type="time" class="review-start" value="'+part.start+'">–<input type="time" class="review-end" value="'+part.end+'">'+
