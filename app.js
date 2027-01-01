@@ -1,5 +1,5 @@
 'use strict';
-/* MAZ Cuadrante — PWA autónoma. Datos en localStorage de cada móvil. */
+/* Vigía — PWA autónoma. Datos en localStorage de cada móvil. */
 /* Versión de prueba: para alargar la caducidad, cambiar SOLO esta fecha
    (inclusive: la app funciona todo el día 30/04/2027 y bloquea el 01/05/2027). */
 const TRIAL_EXPIRES='2027-04-30';
@@ -309,7 +309,7 @@ function buildShareModel(year,month,days){ // month 1-12
   const summary=svc+' días de servicio · '+hrs+' horas'+(absTxt?' · '+absTxt:'');
   const workTxt=cells.filter(c=>c.lines.length&&c.kind!=='VAC'&&c.kind!=='PERM'&&c.kind!=='BAJA')
     .map(c=>c.day+': '+c.lines.map(l=>l.post+' '+l.time).join(' + ')).join('\n');
-  const text='🛡️ Mi cuadrante de '+title+'\n'+summary+'\n'+workTxt+(free.length?'\nLibres: '+free.join(', '):'');
+  const text='🛡️ Vigía · Mi cuadrante de '+title+'\n'+summary+'\n'+workTxt+(free.length?'\nLibres: '+free.join(', '):'');
   return{year,month,title,ndays,startDow,rows,cells,svc,hrs,free,summary,text};
 }
 function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
@@ -330,8 +330,8 @@ function drawShareImage(canvas,model,logo){
   ctx.fillStyle='#d4af37';ctx.fillRect(0,HEAD-24,W,6);
   if(logo){try{ctx.save();rr(ctx,M,28,118,118,18);ctx.clip();ctx.drawImage(logo,M,28,118,118);ctx.restore();}catch(e){}}
   ctx.textBaseline='alphabetic';ctx.textAlign='left';
-  ctx.fillStyle='#d4af37';fitFont(ctx,'MAZ CUADRANTE',W-2*M-150,'800',44);
-  ctx.fillText('MAZ CUADRANTE',M+142,78);
+  ctx.fillStyle='#d4af37';fitFont(ctx,'VIGÍA',W-2*M-150,'800',44);
+  ctx.fillText('VIGÍA',M+142,78);
   ctx.fillStyle='#ffffff';fitFont(ctx,model.title,W-2*M-150,'900',72);
   ctx.fillText(model.title,M+142,150);
   ctx.fillStyle='#cbd5e1';ctx.font='600 30px system-ui,Arial,sans-serif';ctx.textAlign='right';
@@ -386,7 +386,7 @@ function drawShareImage(canvas,model,logo){
   ctx.fillStyle='#b91c1c';ctx.font='800 27px system-ui,Arial,sans-serif';
   ctx.fillText('* festivo / fin de semana',M,ly+62);
   ctx.fillStyle='#64748b';ctx.font='600 24px system-ui,Arial,sans-serif';ctx.textAlign='right';
-  ctx.fillText('MAZ Cuadrante',W-M,ly+62);ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  ctx.fillText('Vigía',W-M,ly+62);ctx.textAlign='left';ctx.textBaseline='alphabetic';
   return{width:W,height:H};
 }
 /* ---------- Foto: detección especializada de rejilla Securitas ---------- */
@@ -736,7 +736,7 @@ async function shareMonth(){
       img.onload=()=>fin(img);img.onerror=()=>fin(null);
       setTimeout(()=>fin(null),2500);
       const hdr=document.querySelector('header img');
-      img.src=(hdr&&hdr.src)||'icons/logo.jpg';
+      img.src=(hdr&&hdr.src)||'icons/logo.png';
     });
     const canvas=document.createElement('canvas');
     drawShareImage(canvas,model,logo);
@@ -744,7 +744,7 @@ async function shareMonth(){
     if(!blob)throw new Error('sin imagen');
     const fname='cuadrante-'+vk+'.png';
     const file=new File([blob],fname,{type:'image/png'});
-    const shareData={title:'Mi cuadrante de '+model.title,text:model.text,files:[file]};
+    const shareData={title:'Vigía · Mi cuadrante de '+model.title,text:model.text,files:[file]};
     if(navigator.canShare&&navigator.canShare(shareData)){
       await navigator.share(shareData);
       status.textContent='Imagen lista para enviar. Elige WhatsApp y a quién de la familia.';
@@ -1234,7 +1234,7 @@ function trialBanner(){
     // Bloqueo sin borrar nada: localStorage queda intacto por si se alarga.
     document.body.innerHTML='<main style="max-width:560px;margin:auto;padding:24px 14px">'+
       '<section class="card" style="text-align:center;padding:28px 18px">'+
-      '<h1 style="color:#d4af37;margin-top:0">MAZ Cuadrante</h1>'+
+      '<h1 style="color:#d4af37;margin-top:0">Vigía</h1>'+
       '<p><b>La versión de prueba ha caducado</b> (hasta el '+t.expiresLabel+').</p>'+
       '<p>Tus datos siguen guardados en este móvil.</p>'+
       '<p>Para más información: '+mail+'</p></section></main>';
