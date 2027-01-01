@@ -46,11 +46,11 @@ function parseWorkOrder(items){
     // Ausencias: «2 VACACIONES Vacaciones 0,00»,
     // «12 00:00-23:59 ABSENTISMO Permiso Retribuido (...) 0,00», baja/IT propia.
     // OJO: «Permiso Retribuido (Enfermedad Familiar)» es permiso, NO baja.
-    const am=text.match(/^(\*)?\s*(\d{1,2})\s+(?:\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s+)?(VACACIONES|ABSENTISMO|PERMISO|BAJA|INCAPACIDAD)\b(.*)$/);
+    const am=text.match(/^(\*)?\s*(\d{1,2})\s+(?:\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s+)?(VACACIONES|ABSENTISMO|PERMISO|AUSENCIA|BAJA|INCAPACIDAD|PR)\b(.*)$/);
     if(am&&+am[2]>=1&&+am[2]<=31){
       let tipo=null;
       if(am[3]==='VACACIONES')tipo='vac';
-      else if(/PERMISO\s+RETRIBUIDO/.test(text)||am[3]==='PERMISO')tipo='permiso';
+      else if(/PERMISO\s+RETRIBUIDO|AUSENCIA\s+JUSTIFICADA/.test(text)||am[3]==='PERMISO'||am[3]==='PR')tipo='permiso';
       else if(am[3]==='BAJA'||am[3]==='INCAPACIDAD'||/\bBAJA\b|INCAPACIDAD|\bIT\b|ENFERMEDAD/.test(am[4]||''))tipo='baja';
       if(tipo){const e=found[+am[2]]=found[+am[2]]||{parts:[]};e.festivo=!!am[1];e.tipo=tipo;continue;}
     }
@@ -117,7 +117,7 @@ function parseItems(items){
   const mm=joined.match(new RegExp('('+MONTHS.join('|')+')\\D{0,3}(20\\d\\d)','i'));
   if(mm){month=MONTHS.indexOf(mm[1].toLowerCase())+1;year=+mm[2];}
   // Filas por etiqueta
-  const rowDefs=[['GARITA',/GARITA/],['MOSTRADOR',/MOSTRADOR/],['SALA',/SALA/],['RONDAS',/RONDAS/],['_TIRO',/TIRO/],['_FORM',/FORMACION/],['_VAC',/VACACIONES/],['_PERM',/PERMISO/],['_BAJA',/BAJA|INCAPACIDAD/]];
+  const rowDefs=[['GARITA',/GARITA/],['MOSTRADOR',/MOSTRADOR/],['SALA',/SALA/],['RONDAS',/RONDAS/],['_TIRO',/TIRO/],['_FORM',/FORMACION/],['_VAC',/VACACIONES/],['_PERM',/PERMISO|AUSENCIA JUSTIFICADA/],['_BAJA',/BAJA|INCAPACIDAD/]];
   const rows=[];
   for(const[post,re]of rowDefs){
     const hits=its.filter(i=>re.test(i.n)&&!/DESCANSO/.test(i.n));
@@ -144,8 +144,9 @@ function parseItems(items){
   const found={}; // day -> [{post,start,end}]
   const byCell={};
   for(const t of times){
-    const band=bands.find(b=>t.y>=b.y0&&t.y<b.y1);
-    if(!band||band.post.startsWith('_'))continue;
+    let band=bands.find(b=>t.y>=b.y0&&t.y<b.y1);
+    if(!band||(band.post.startsWith('_')&&band.post!=='_FORM'))continue;
+    if(band.post==='_FORM')band={...band,post:'SALA'}; // formación: horas sin radioscopia
     let best=null,bd=1e9;
     for(const d of dayCols){const dd=Math.abs(d.x-t.x);if(dd<bd){bd=dd;best=d;}}
     if(!best||bd>colW*0.9)continue;
@@ -172,11 +173,22 @@ function parseItems(items){
     for(const it of its){
       if(it.y<band.y0||it.y>=band.y1)continue;
       if(!/^(X|✓|\d{1,2}([:.]\d{2})?)$/.test(it.n.replace(/\s/g,'')))continue;
+      if(/^0+([:.]0+)?$/.test(it.n.replace(/\s/g,'')))continue; // 0:00 de la fila de totales no es ausencia
       let best=null,bd=1e9;
       for(const d of dayCols){const dd=Math.abs(d.x-it.x);if(dd<bd){bd=dd;best=d;}}
       if(!best||bd>colW*0.9)continue;
       if(!found[+best.n])absences[+best.n]=tipo;
     }
+  }
+  // Celdas «PR» dentro de las filas de puesto (cuadrante rectificado del
+  // servicio): SOLO esos días marcados cuentan como permiso retribuido,
+  // no se inventan días seguidos ni intermedios.
+  for(const it of its){
+    if(it.n!=='PR')continue;
+    let best=null,bd=1e9;
+    for(const d of dayCols){const dd=Math.abs(d.x-it.x);if(dd<bd){bd=dd;best=d;}}
+    if(!best||bd>colW*0.9)continue;
+    if(!found[+best.n])absences[+best.n]='permiso';
   }
   const allDays=[...new Set([...Object.keys(found),...Object.keys(absences)].map(Number))].sort((a,b)=>a-b);
   const days=allDays.map(day=>{
@@ -425,7 +437,14 @@ function validTimeRange(start,end){
 /* ---------- Estimador de nómina (lógica verificada feb-nov 2026) ----------
    Trabajo mes X se cobra en nómina X+1. Umbral ordinario = días activos × 5,335 h.
    Vacaciones no cuentan en el umbral; permiso retribuido sí cuenta como día activo
-   pero sin pluses de servicio (reduce peligrosidad variable).
+   pero sin pluses de servicio. Peligrosidad con arma (verificado 1-1-2027 con
+   las 12 nóminas de 2026): total mensual 183,58 € en 2026 (fija 24,08 +
+   variable 159,50; 2027 +3,5%), prorrateado por días naturales de presencia/31.
+   El fijo se paga siempre; el variable es la diferencia hasta el prorrateo
+   (nunca negativo). Vacaciones/permiso/baja no generan peligrosidad.
+   Permiso: solo cuentan los días marcados PR/permiso en cuadrante u orden
+   (no se inventan días seguidos); se retribuyen a 7 h/día dentro del salario
+   base aunque no hubiera turno, sin generar peligrosidad ni pluses.
    Constantes 2026 de nóminas reales; 2027 = +3,5% (convenio estatal empresas de
    seguridad 2026-2030, BOE 18-04-2026: base 1.201,92, peligrosidad mín. 24,93,
    transporte 142,63, vestuario 116,21, nocturnidad 1,30 €/h, festivo 1,06 €/h,
@@ -450,7 +469,7 @@ function validTimeRange(start,end){
    incluye siempre el prorrateo en la base, se cobren como se cobren. */
 const PAY_BASE_2026={base:1161.28,quinquenio:45.86,peligFija:24.08,transporte:137.81,vestuario:112.28,extra:10.75,extraPelig:1.31,festivo:1.02,festivoExtra:1.11,radio:0.21,radioExtra:0.23,
   nocturnidad:1.26,nocheEspecial:83.48,seguro:1.77,
-  peligVariableMes:{28:141.73,29:147.00,30:148.03,31:159.50}};
+  peligArmaTotal:183.58}; // peligrosidad con arma mes completo 2026 = fija 24,08 + variable 159,50
 function payFactor(year){
   if(year<=2026)return 1;
   let f=1.035; // 2027
@@ -459,10 +478,7 @@ function payFactor(year){
 }
 function payConstants(year){
   const f=payFactor(year),c={};
-  for(const k in PAY_BASE_2026){
-    if(k==='peligVariableMes'){c[k]={};for(const d in PAY_BASE_2026[k])c[k][d]=PAY_BASE_2026[k][d]*f;}
-    else c[k]=PAY_BASE_2026[k]*f;
-  }
+  for(const k in PAY_BASE_2026)c[k]=PAY_BASE_2026[k]*f;
   return c;
 }
 /* Festivos España + Cataluña (sin festivos locales) */
@@ -551,9 +567,12 @@ function estimatePayroll(opts){
   const radioOrd=H(agg.radioOrd),radioExt=H(agg.radioExt),festOrd=H(agg.festOrd),festExt=H(agg.festExt);
   const noctOrd=H(agg.noctOrd),noctExt=H(agg.noctExt);
   const r2=v=>Math.round(v*100)/100;
-  // Peligrosidad variable: mes completo según días del mes, prorrateada sin vacaciones/permiso
-  const varFull=cw.peligVariableMes[daysInMonth]||cw.peligVariableMes[31];
-  const peligVar=r2(varFull*Math.max(0,daysInMonth-vacaciones-permiso-baja)/daysInMonth);
+  // Peligrosidad con arma: total mensual del año trabajado prorrateado por
+  // días naturales de presencia/31; variable = prorrateo − fija (año trabajado)
+  const presenceDays=Math.max(0,daysInMonth-vacaciones-permiso-baja);
+  const peligTotal=r2(cw.peligArmaTotal*presenceDays/31);
+  const peligVar=Math.max(0,r2(cw.peligArmaTotal*presenceDays/31-cw.peligFija)); // sin redondear el total antes: conserva predicción feb-2027 al céntimo
+  const permisoHours=permiso*7; // retribuidas en salario base, sin peligrosidad
   const lines=[];
   const add=(label,qty,price,amount)=>{if(amount)lines.push({label,qty,price,amount:r2(amount)});};
   add('Salario Base',1,cp.base,cp.base);
@@ -611,7 +630,7 @@ function estimatePayroll(opts){
       irpf:r2(pagaExtra*irpfPct/100),net:r2(pagaExtra*(1-irpfPct/100))};
   }
   return{vacaciones,permiso,baja,detected,quinquenios,seniority,pagasProrrateadas,prorrateo:r2(prorrateo),extraPay,workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
-    daysInMonth,activeDays,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
+    daysInMonth,activeDays,presenceDays,peligTotal,peligVar,permisoHours,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
     radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
     specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,lines,deductions:ded,gross,extrasAmount,
     ss:r2(totalDed-ded[0].amount-(sindicato||0)),irpf:ded[0].amount,totalDed,net:r2(gross-totalDed)};
@@ -1064,7 +1083,8 @@ function renderPayroll(){
   sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
     '<b>'+est.extraHours+' h extras</b>'+(est.noctHours?', '+est.noctHours+' h nocturnas':'')+
-    (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto PENDIENTE: radioscopia no contada en ellos':'')+'</p>'+
+    (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto PENDIENTE: radioscopia no contada en ellos':'')+
+    (est.permiso?' · '+est.permiso+' día(s) de permiso retribuido marcados ('+est.permisoHours+' h a 7 h/día, incluidas en el salario base; sin peligrosidad esos días)':'')+'</p>'+
     '<div class="pay-grid">'+
     '<div class="pay-box">Bruto<b>'+eur(est.gross)+'</b></div>'+
     '<div class="pay-box">Seguridad Social<b>−'+eur(est.ss)+'</b></div>'+
