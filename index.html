@@ -53,7 +53,7 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <p><button id="simulate">Simular aviso 05:00</button></p><p id="simulate-out"></p></section>
 
 <section class="card"><h2>📥 Cargar mi cuadrante</h2>
-<p><b>Vía recomendada:</b> sube el PDF de la <b>orden de trabajo</b> que te llega al correo personal. Trae tus días y horarios exactos; solo tendrás que tocar el puesto de cada día. También vale el PDF del cuadrante por puestos o una <b>foto</b> de frente, con la tabla llenando el ancho, recta y sin reflejos. Se lee solo y te pide revisión antes de guardar. Tu cuadrante queda solo en tu móvil, sin cuentas.</p>
+<p><b>Vía recomendada:</b> sube el PDF de la <b>orden de trabajo</b> que te llega al correo personal. Trae tus días y horarios exactos; solo tendrás que tocar el puesto de cada día. Si subes la <b>orden histórica</b> con varios meses, la app te preguntará qué mes o meses quieres cargar. También vale el PDF del cuadrante por puestos o una <b>foto</b> de frente, con la tabla llenando el ancho, recta y sin reflejos. Se lee solo y te pide revisión antes de guardar. Tu cuadrante queda solo en tu móvil, sin cuentas.</p>
 <label class="file">Subir PDF o foto<input id="file-input" type="file" accept="application/pdf,image/*" hidden></label>
 <p id="import-status"></p>
 <div id="align" hidden><h3>Ajusta la rejilla sobre la foto</h3>
@@ -68,6 +68,8 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <label>∠ Inclinación</label><input id="align-slope" type="range" min="-4" max="4" step="0.05">
 </div>
 <p class="row"><button class="primary" id="align-read">Leer con esta rejilla</button><button id="align-cancel">Cancelar</button></p></div>
+<div id="month-picker" hidden><h3>Este PDF trae varios meses</h3><div id="month-picker-body"></div>
+<p class="row"><button class="primary" id="month-picker-confirm">Revisar mes(es) elegido(s)</button><button id="month-picker-all">Marcar todos</button><button id="month-picker-cancel">Cancelar</button></p></div>
 <div id="review" hidden><h3>Revisa lo que he leído</h3><div id="review-body"></div>
 <p class="row"><button class="primary" id="review-confirm">Guardar cuadrante</button><button id="review-cancel">Cancelar</button></p></div>
 <p class="row"><button id="load-example">Cargar mes de ejemplo</button><button id="delete-all">🗑 Borrar mi cuadrante</button></p>
@@ -119,6 +121,6 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

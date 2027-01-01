@@ -199,6 +199,54 @@ function parseItems(items){
   return{month,year,days};
 }
 
+/* ---------- PDF con varios meses (orden histórica / cuadrante multipágina) ----------
+   Solo se actúa si se detecta MÁS DE UN mes distinto en el PDF: entonces se
+   muestra selector de mes(es) y revisión por cada mes elegido. Con un solo
+   mes (aunque ocupe varias páginas) el flujo es el de siempre, sin selector. */
+function monthSummary(res){
+  const svc=(res.days||[]).filter(d=>d.parts&&d.parts.length);
+  const hours=svc.reduce((a,d)=>a+d.parts.reduce((b,p)=>b+hoursOf(p.start,p.end),0),0);
+  const abs={vac:0,permiso:0,baja:0};
+  for(const d of res.days||[])if(d.tipo&&abs[d.tipo]!=null)abs[d.tipo]++;
+  return{serviceDays:svc.length,hours:Math.round(hours*10)/10,abs};
+}
+function mergeMonthResults(a,b){ // mismo mes partido en varias páginas
+  const byDay={};
+  for(const res of[a,b])for(const d of res.days||[]){
+    const cur=byDay[d.day]=byDay[d.day]||{day:d.day,parts:[]};
+    if(d.festivo!=null)cur.festivo=d.festivo;
+    if(d.tipo&&!(d.parts&&d.parts.length)){cur.tipo=d.tipo;cur.parts=[];continue;}
+    if(d.parts&&d.parts.length)delete cur.tipo;
+    for(const p of d.parts||[])
+      if(!cur.parts.some(q=>q.start===p.start&&q.end===p.end&&(q.post||null)===(p.post||null)))cur.parts.push({...p});
+  }
+  const days=Object.values(byDay).sort((x,y)=>x.day-y.day);
+  days.forEach(d=>d.parts.sort((x,y)=>x.start.localeCompare(y.start)));
+  return{month:a.month,year:a.year,days,source:a.source||b.source,needsPost:a.needsPost||b.needsPost};
+}
+function parsePDFPages(pagesItems){
+  const results=[];
+  (pagesItems||[]).forEach((items,i)=>{
+    if(!items||!items.length)return;
+    const res=parseItems(items);
+    if(res&&!res.error&&res.days&&res.days.length)results.push({...res,page:i+1});
+  });
+  if(!results.length){
+    // Sin ningún mes legible: error del flujo normal sobre todo el PDF
+    const all=(pagesItems||[]).flat();
+    return all.length?parseItems(all):{error:'El PDF no trae texto legible.'};
+  }
+  const groups=new Map();
+  for(const res of results){
+    const k=(res.month&&res.year)?res.year+'-'+res.month:'pagina-'+res.page;
+    groups.set(k,groups.has(k)?mergeMonthResults(groups.get(k),res):res);
+  }
+  const months=[...groups.values()].sort((a,b)=>
+    ((a.year||9999)*100+(a.month||99))-((b.year||9999)*100+(b.month||99))||(a.page||0)-(b.page||0));
+  if(months.length===1)return months[0]; // un solo mes: sin selector, como siempre
+  return{multi:true,months};
+}
+
 /* ---------- Estado ---------- */
 const LS='maz-cuadrante-v1';
 let state={months:{}}; // "2027-01" -> {days:{1:{parts:[{post,start,end}]}}}
@@ -775,6 +823,48 @@ function wireEditor(){
 
 /* ---------- Importación: revisión ---------- */
 let pending=null;
+let reviewQueue=[]; // meses elegidos de un PDF histórico, pendientes de revisión
+let reviewTotal=0,reviewSaved=0;
+function showMonthPicker(multi){
+  const box=$('month-picker');box.hidden=false;$('review').hidden=true;
+  let html='<p>He detectado <b>'+multi.months.length+' meses</b> en el PDF. Marca el mes o los meses que quieres cargar; revisarás cada uno antes de guardarlo. No se carga nada sin que lo elijas.</p><ul class="review-list">';
+  multi.months.forEach((res,i)=>{
+    const s=monthSummary(res);
+    const name=(res.month&&res.year)
+      ?MONTHS[res.month-1][0].toUpperCase()+MONTHS[res.month-1].slice(1)+' '+res.year
+      :'Página '+res.page+' (mes sin detectar, lo eliges en la revisión)';
+    const absTxt=[s.abs.vac?s.abs.vac+' vacaciones':null,s.abs.permiso?s.abs.permiso+' permiso':null,s.abs.baja?s.abs.baja+' baja':null].filter(Boolean).join(' · ');
+    html+='<li><label><input type="checkbox" class="picker-month" data-i="'+i+'"> <b>'+name+'</b> — '+
+      s.serviceDays+' días de servicio · '+s.hours+' horas'+(absTxt?' · '+absTxt:'')+'</label></li>';
+  });
+  html+='</ul><p class="err" id="month-picker-error"></p>';
+  $('month-picker-body').innerHTML=html;
+  $('month-picker-confirm').onclick=()=>{
+    const sel=[...box.querySelectorAll('.picker-month:checked')].map(cb=>multi.months[+cb.dataset.i]);
+    if(!sel.length){$('month-picker-error').textContent='Marca al menos un mes para cargarlo.';return;}
+    box.hidden=true;
+    reviewQueue=sel;reviewTotal=sel.length;reviewSaved=0;
+    nextReview();
+  };
+  $('month-picker-all').onclick=()=>box.querySelectorAll('.picker-month').forEach(cb=>cb.checked=true);
+  $('month-picker-cancel').onclick=()=>{box.hidden=true;$('import-status').textContent='Importación cancelada: no se ha cargado ningún mes.';};
+  box.scrollIntoView({behavior:'smooth'});
+}
+function nextReview(){
+  const res=reviewQueue.shift();
+  if(!res){ // cola terminada
+    $('review').hidden=true;pending=null;
+    $('import-status').textContent=reviewSaved
+      ?'✅ '+reviewSaved+' mes(es) guardado(s) en tu móvil.'
+      :'No se ha guardado ningún mes.';
+    reviewTotal=0;return;
+  }
+  const pos=reviewTotal-reviewQueue.length;
+  const label='PDF leído'+(reviewTotal>1?' · mes '+pos+' de '+reviewTotal:'');
+  showReview(res,label);
+  $('review-confirm').textContent=reviewQueue.length?'Guardar y seguir con el siguiente mes':'Guardar cuadrante';
+  $('review-cancel').textContent=reviewQueue.length?'Saltar este mes':'Cancelar';
+}
 function updateReviewTotals(){
   const rows=[...document.querySelectorAll('.review-part')];
   let days=new Set(),hrs=0,invalid=0;
@@ -858,15 +948,24 @@ function wireImport(){
       if(cb.dataset.festivo!=null)imported[day].festivo=cb.dataset.festivo==='1';
     });
     state.months[k]=mergeImportedMonth(state.months[k],Object.values(imported));
-    view=new Date(y,m-1,1);save();pending=null;$('review').hidden=true;render();
-    $('import-status').textContent='✅ Cuadrante guardado en tu móvil.';
+    view=new Date(y,m-1,1);save();pending=null;render();
+    if(reviewTotal){reviewSaved++;nextReview();}
+    else{$('review').hidden=true;$('import-status').textContent='✅ Cuadrante guardado en tu móvil.';}
   };
-  $('review-cancel').onclick=()=>{pending=null;$('review').hidden=true;};
+  $('review-cancel').onclick=()=>{
+    pending=null;
+    if(reviewTotal)nextReview(); // saltar este mes (o terminar la cola)
+    else $('review').hidden=true;
+  };
   $('file-input').addEventListener('change',async e=>{
     const f=e.target.files[0];if(!f)return;
     $('import-status').textContent='Leyendo '+f.name+'…';
     try{
-      if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))showReview(await readPDF(f),'PDF leído');
+      if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
+        const res=await readPDF(f);
+        if(res&&res.multi)showMonthPicker(res); // solo si hay más de un mes
+        else showReview(res,'PDF leído');
+      }
       else await preparePhotoAlign(f);
       $('import-status').textContent='';
     }catch(err){$('import-status').textContent='❌ '+err.message;}
@@ -879,15 +978,17 @@ async function readPDF(file){
   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   const buf=await file.arrayBuffer();
   const pdf=await pdfjsLib.getDocument({data:buf}).promise;
-  const items=[];
+  const pagesItems=[];
   for(let p=1;p<=pdf.numPages;p++){
     const page=await pdf.getPage(p),tc=await page.getTextContent();
+    const items=[];
     for(const it of tc.items){
       const x=it.transform[4],y=-it.transform[5]; // y hacia abajo
       items.push({text:it.str,x,y});
     }
+    pagesItems.push(items);
   }
-  return parseItems(items);
+  return parsePDFPages(pagesItems);
 }
 let alignState=null;
 async function preparePhotoAlign(file){
@@ -1176,4 +1277,4 @@ document.addEventListener('DOMContentLoaded',()=>{
   wireEditor();wireImport();wirePayroll();render();
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT};
