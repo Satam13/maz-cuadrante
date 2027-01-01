@@ -328,7 +328,7 @@ function drawShareImage(canvas,model,logo){
   // Cabecera oscura con logo y mes
   ctx.fillStyle='#0b0e14';ctx.fillRect(0,0,W,HEAD-24);
   ctx.fillStyle='#d4af37';ctx.fillRect(0,HEAD-24,W,6);
-  if(logo){try{ctx.save();rr(ctx,M,28,118,118,18);ctx.clip();ctx.drawImage(logo,M,28,118,118);ctx.restore();}catch(e){}}
+  if(logo){try{const lh=118,lw=lh*(logo.naturalWidth/logo.naturalHeight||0.78);ctx.drawImage(logo,M+(118-lw)/2,28,lw,lh);}catch(e){}}
   ctx.textBaseline='alphabetic';ctx.textAlign='left';
   ctx.fillStyle='#d4af37';fitFont(ctx,'VIGÍA',W-2*M-150,'800',44);
   ctx.fillText('VIGÍA',M+142,78);
