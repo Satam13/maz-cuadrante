@@ -275,7 +275,7 @@ function absenceCounts(days){const c={vac:0,permiso:0,baja:0};
 const SHARE_COLORS={
   GARITA:{bg:'#dbeafe',border:'#2563eb',text:'#1e3a8a'},
   MOSTRADOR:{bg:'#ffedd5',border:'#ea580c',text:'#7c2d12'},
-  SALA:{bg:'#dcfce7',border:'#16a34a',text:'#14532d'},
+  SALA:{bg:'#fbcfe8',border:'#be185d',text:'#500724'},
   RONDAS:{bg:'#f3e8ff',border:'#9333ea',text:'#581c87'},
   PENDIENTE:{bg:'#e5e7eb',border:'#6b7280',text:'#374151'},
   LIBRE:{bg:'#f0fdf4',border:'#86efac',text:'#166534'},
@@ -713,9 +713,9 @@ function render(){
     const e=vd.days[d],isToday=(y===now.getFullYear()&&m===now.getMonth()&&d===now.getDate());
     let inner='<span class="dnum">'+d+'</span>';
     if(e&&e.parts.length){svc++;hrs+=e.parts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
-      inner+='<span class="dpost">'+e.parts.map(p=>p.post.slice(0,4)).join('+')+'</span><span class="dtime">'+e.parts[0].start+'–'+e.parts[e.parts.length-1].end+'</span>';}
+      inner+='<span class="dpost'+(e.parts.length===1&&e.parts[0].post==='SALA'?' sala':'')+'">'+e.parts.map(p=>p.post.slice(0,4)).join('+')+'</span><span class="dtime">'+e.parts[0].start+'–'+e.parts[e.parts.length-1].end+'</span>';}
     else if(e&&e.tipo)inner+='<span class="dpost absence">'+(TIPO_SHORT[e.tipo]||e.tipo)+'</span>';
-    html+='<button class="cell'+(e&&e.parts.length?' work':e&&e.tipo?' absence':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
+    html+='<button class="cell'+(e&&e.parts.length?' work'+(e.parts.length===1&&e.parts[0].post==='SALA'?' sala':''):e&&e.tipo?' absence':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
   }
   $('calendar').innerHTML=html;
   const ac=absenceCounts(vd.days),absTxt=[ac.vac?ac.vac+' vac':null,ac.permiso?ac.permiso+' permiso':null,ac.baja?ac.baja+' baja':null].filter(Boolean).join(' · ');
