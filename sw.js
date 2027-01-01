@@ -1,5 +1,5 @@
-const C='maz-cuadrante-v17';
-const ASSETS=['.','index.html','app.js?v=17','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-180.png','icons/logo.jpg'];
+const C='maz-cuadrante-v18';
+const ASSETS=['.','index.html','app.js?v=18','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-180.png','icons/logo.jpg'];
 self.addEventListener('install',e=>{
   // cache:'reload' salta la caché HTTP: sin esto, la precarga puede guardar
   // el app.js/index.html viejos dentro de la caché nueva y la app nunca se actualiza.

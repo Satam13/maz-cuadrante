@@ -793,20 +793,12 @@ function wireEditor(){
     if(parts.length){state.months[vk].days[editingDay]={parts};
       if(prevFestivo!=null)state.months[vk].days[editingDay].festivo=prevFestivo;}
     else delete state.months[vk].days[editingDay];
-    save();$('editor').hidden=true;render();
+    save();$('editor').hidden=true;render();$('calendar').scrollIntoView({behavior:'smooth',block:'nearest'});
   };
-  $('free-day').onclick=()=>{const vk=keyOf(view);if(state.months[vk])delete state.months[vk].days[editingDay];save();$('editor').hidden=true;render();};
+  $('free-day').onclick=()=>{const vk=keyOf(view);if(state.months[vk])delete state.months[vk].days[editingDay];save();$('editor').hidden=true;render();$('calendar').scrollIntoView({behavior:'smooth',block:'nearest'});};
   $('share-month').onclick=shareMonth;
-  $('prev-month').onclick=()=>{view.setMonth(view.getMonth()-1);render();};
-  $('next-month').onclick=()=>{view.setMonth(view.getMonth()+1);render();};
-  $('simulate').onclick=()=>{
-    const now=new Date(),st=todayStatus(now,state.months);
-    $('simulate-out').textContent=st.kind==='work'?
-      '🔔 05:00 — Hoy '+shiftText(st.parts)+'. '+restText(now.getDate(),st.parts):
-      st.kind==='absence'?'🔔 05:00 — Hoy '+(TIPO_LABEL[st.tipo]||'ausencia').toLowerCase()+': no suena aviso de puesto.':
-      st.kind==='free'?'🔔 05:00 — Hoy libras: no suena ningún aviso.':
-      '🔔 05:00 — Sin cuadrante cargado para '+st.month+': carga ese mes para recibir el aviso.';
-  };
+  $('prev-month').onclick=()=>{view.setMonth(view.getMonth()-1);$('editor').hidden=true;render();};
+  $('next-month').onclick=()=>{view.setMonth(view.getMonth()+1);$('editor').hidden=true;render();};
   $('load-example').onclick=()=>{
     const ex={1:[['SALA','06:00','18:00']],2:[['SALA','06:00','18:00']],3:[['SALA','06:00','18:00']],
       5:[['GARITA','06:00','18:00']],6:[['RONDAS','06:00','18:00']],8:[['MOSTRADOR','06:00','14:00']],
@@ -1274,6 +1266,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       .then(reg=>reg.update()).catch(()=>{});
   }
   if(trialBanner())return;
+  document.querySelectorAll('.info-btn').forEach(b=>b.onclick=()=>{
+    const box=$(b.dataset.info);if(!box)return;
+    box.hidden=!box.hidden;b.setAttribute('aria-expanded',String(!box.hidden));
+  });
   wireEditor();wireImport();wirePayroll();render();
 });
 }
