@@ -28,7 +28,40 @@ function hoursOf(start,end){const[a,b]=start.split(':').map(Number),[c,d]=end.sp
 
 /* ---------- Parser común: items = [{text,x,y}] (y creciente hacia abajo) ---------- */
 function norm(t){return t.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();}
-function parseWorkOrder(items){
+/* ---------- Pluses desde la descripción «SERVICIO-PRODUCTO» (2-1-2027) ----------
+   La columna identifica el producto que Securitas factura al cliente y los
+   pluses que genera el turno: «Vigilante con arma» = peligrosidad con arma,
+   «Radioscopia Básica» = plus de radioscopia por hora de ese turno.
+   Diccionario SOLO con pluses con precio ya verificado en las tablas de la
+   app (peligrosidad con arma, radioscopia, responsable de equipo art. 43.d).
+   Variantes sin precio verificado (explosivos, guía canino, escolta, CRA…)
+   NO se inventan: quedan como descripción no reconocida y el usuario indica
+   en la revisión qué plus lleva; su elección se guarda en el móvil
+   (maz-plus-descripciones-v1) para próximas importaciones. */
+const PLUS_LABEL={arma:'con arma',radioscopia:'radioscopia',responsable:'responsable de equipo'};
+const PLUS_KNOWN_WORDS=new Set(('BANCA VIG VIGILANTE VIGILANCIA ESTATICA ESTATICO DINAMICA DINAMICO SEGURIDAD SERVICIO '+
+  'CON SIN ARMA ARMADO DESARMADO RADIOSCOPIA ESCANER SCANNER RAYOS BASICA BASICO BASI AVANZADA AVANZADO '+
+  'RESPONSABLE JEFE EQUIPO DE LA EL LOS LAS Y EN A POR PARA DEL AL BASIC FORMACION HORAS TIRO EJERCICIO').split(' '));
+function plusDescKey(desc){ // clave estable: sin código de producto ni acentos
+  return norm(desc||'').replace(/^\d[\d/]*\s+/,'').replace(/\s+/g,' ').trim();
+}
+function detectPluses(desc,savedMap){
+  const key=plusDescKey(desc);
+  if(!key)return null;
+  if(savedMap&&savedMap[key])return{pluses:{arma:!!savedMap[key].arma,
+    radioscopia:!!savedMap[key].radioscopia,responsable:!!savedMap[key].responsable},
+    unknown:[],saved:true};
+  const n=' '+key+' ';
+  const pluses={
+    arma:(/\bCON ARMA\b|\bARMADO\b|\bTIRO\b/.test(n))&&!/\bSIN ARMA\b/.test(n),
+    radioscopia:/RADIOSCOPIA|ESCANER|SCANNER|RAYOS X/.test(n),
+    responsable:/RESPONSABLE DE EQUIPO|JEFE DE EQUIPO/.test(n)
+  };
+  const unknown=[...new Set(key.split(/[^A-Z0-9]+/).filter(w=>
+    w.length>2&&!/^\d+$/.test(w)&&!PLUS_KNOWN_WORDS.has(w)))];
+  return{pluses,unknown,saved:false};
+}
+function parseWorkOrder(items,savedPlusMap){
   const its=items.map(i=>({text:String(i.text),n:norm(i.text),x:i.x,y:i.y})).filter(i=>i.n);
   const joined=its.map(i=>i.n).join(' ');
   let month=null,year=null;
@@ -39,6 +72,13 @@ function parseWorkOrder(items){
   for(const it of [...its].sort((a,b)=>a.y-b.y||a.x-b.x)){
     const row=rows.find(r=>Math.abs(r.y-it.y)<=2.5);
     if(row)row.items.push(it);else rows.push({y:it.y,items:[it]});
+  }
+  // Columnas de la cabecera para aislar la descripción SERVICIO-PRODUCTO
+  // (sin arrastrar centro de trabajo/dirección a la detección de pluses)
+  let descColX=null,centroColX=null;
+  for(const it of its){
+    if(/SERVICIO\s*-?\s*PRODUCTO/.test(it.n)&&descColX==null)descColX=it.x;
+    if(/^CENTRO\b/.test(it.n)&&centroColX==null)centroColX=it.x;
   }
   const found={};
   for(const row of rows){
@@ -60,7 +100,19 @@ function parseWorkOrder(items){
     // Asterisco a la izquierda del día = festivo/fin de semana con plus (fuente autoritativa)
     const festivo=!!m[1];
     const start=m[3].padStart(5,'0'),end=m[4].padStart(5,'0');
-    const radio=/RADIOSCOPIA/.test(text);
+    // Descripción SERVICIO-PRODUCTO de esta línea (columna de la cabecera;
+    // sin cabecera legible, lo que sigue a SERVICIO en la fila)
+    let desc='';
+    if(descColX!=null){
+      desc=row.items.filter(i=>i.x>=descColX-5&&(centroColX==null||i.x<centroColX-5))
+        .map(i=>i.text).join(' ').replace(/\s+/g,' ').trim();
+    }
+    if(!desc){
+      const dm=text.match(/\bSERVICIO\b\s+(.+?)(?:\s+\d{1,3}[.,]\d{2})?$/);
+      desc=dm?dm[1].trim().split(/\s+/).slice(0,8).join(' '):'';
+    }
+    const det=detectPluses(desc,savedPlusMap);
+    const radio=det?det.pluses.radioscopia:/RADIOSCOPIA/.test(text);
     let suggested=null,choices=null;
     const dur=hoursOf(start,end);
     if(radio&&dur===12)suggested='GARITA';
@@ -68,7 +120,11 @@ function parseWorkOrder(items){
     else if(!radio)choices=['SALA','RONDAS'];
     const entry=found[day]=found[day]||{festivo,parts:[]};
     entry.festivo=festivo;delete entry.tipo;
-    entry.parts.push({post:suggested,start,end,pending:!suggested,choices,radio});
+    const part={post:suggested,start,end,pending:!suggested,choices,radio};
+    if(desc&&det){part.desc=desc;part.pluses=det.pluses;
+      if(det.unknown.length)part.unknown=det.unknown;
+      if(det.saved)part.plusSaved=true;}
+    entry.parts.push(part);
   }
   const days=Object.keys(found).map(Number).sort((a,b)=>a-b)
     .map(day=>({day,festivo:found[day].festivo,tipo:found[day].tipo||null,parts:found[day].parts.sort((a,b)=>a.start.localeCompare(b.start))}));
@@ -91,12 +147,18 @@ function mergeImportedMonth(existing,importedDays){
       out.days[d.day]={parts:[],tipo:d.tipo};
       if(d.festivo!=null)out.days[d.day].festivo=d.festivo;continue;}
     const cur=out.days[d.day]&&out.days[d.day].parts.length?out.days[d.day].parts:null;
-    if(!cur){out.days[d.day]={parts:d.parts.map(p=>({post:p.post||'PENDIENTE',start:p.start,end:p.end}))};
+    if(!cur){out.days[d.day]={parts:d.parts.map(p=>{const q={post:p.post||'PENDIENTE',start:p.start,end:p.end};
+        if(p.desc)q.desc=p.desc;if(p.pluses)q.pluses={...p.pluses};return q;})};
       if(d.festivo!=null)out.days[d.day].festivo=d.festivo;continue;}
     const merged=d.parts.map(p=>{
       const match=cur.find(q=>q.start===p.start)||cur.find(q=>q.end===p.end);
       const post=(p.post&&p.post!=='PENDIENTE')?p.post:(match&&match.post?match.post:'PENDIENTE');
-      return{post,start:p.start,end:p.end};
+      const q={post,start:p.start,end:p.end};
+      // Pluses leídos de la orden mandan; importación sin descripción
+      // (foto/cuadrante) no borra los ya guardados de ese tramo
+      const desc=p.desc||(match&&match.desc),pluses=p.pluses||(match&&match.pluses);
+      if(desc)q.desc=desc;if(pluses)q.pluses={...pluses};
+      return q;
     });
     // Conservar tramos existentes que la importación no trae (no perder horarios)
     for(const q of cur)if(!merged.some(p=>p.start===q.start&&p.end===q.end))merged.push({...q});
@@ -108,8 +170,8 @@ function mergeImportedMonth(existing,importedDays){
   }
   return out;
 }
-function parseItems(items){
-  if(isWorkOrder(items))return parseWorkOrder(items);
+function parseItems(items,savedPlusMap){
+  if(isWorkOrder(items))return parseWorkOrder(items,savedPlusMap);
   const its=items.map(i=>({text:String(i.text),n:norm(i.text),x:i.x,y:i.y})).filter(i=>i.n);
   // Mes/año
   let month=null,year=null;
@@ -224,17 +286,17 @@ function mergeMonthResults(a,b){ // mismo mes partido en varias páginas
   days.forEach(d=>d.parts.sort((x,y)=>x.start.localeCompare(y.start)));
   return{month:a.month,year:a.year,days,source:a.source||b.source,needsPost:a.needsPost||b.needsPost};
 }
-function parsePDFPages(pagesItems){
+function parsePDFPages(pagesItems,savedPlusMap){
   const results=[];
   (pagesItems||[]).forEach((items,i)=>{
     if(!items||!items.length)return;
-    const res=parseItems(items);
+    const res=parseItems(items,savedPlusMap);
     if(res&&!res.error&&res.days&&res.days.length)results.push({...res,page:i+1});
   });
   if(!results.length){
     // Sin ningún mes legible: error del flujo normal sobre todo el PDF
     const all=(pagesItems||[]).flat();
-    return all.length?parseItems(all):{error:'El PDF no trae texto legible.'};
+    return all.length?parseItems(all,savedPlusMap):{error:'El PDF no trae texto legible.'};
   }
   const groups=new Map();
   for(const res of results){
@@ -596,8 +658,11 @@ function estimatePayroll(opts){
       mins.forEach((m,i)=>{if(m.night&&paidNight.size<480)paidNight.add(i);});
       for(let i=0;paidNight.size<Math.min(480,durMin)&&i<durMin;i++)paidNight.add(i);
     }else mins.forEach((m,i)=>{if(m.night)paidNight.add(i);});
-    const radio=(p.post==='GARITA'||p.post==='MOSTRADOR');
-    if(!p.post||p.post==='PENDIENTE')pendingPosts++;
+    // Radioscopia: manda la descripción SERVICIO-PRODUCTO si se leyó;
+    // sin descripción (cuadrante/foto), inferencia de siempre por puesto
+    const radio=(p.pluses&&typeof p.pluses.radioscopia==='boolean')
+      ?p.pluses.radioscopia:(p.post==='GARITA'||p.post==='MOSTRADOR');
+    if((!p.post||p.post==='PENDIENTE')&&!(p.pluses&&typeof p.pluses.radioscopia==='boolean'))pendingPosts++;
     // festivo del asterisco (orden) es autoritativo; sin ese dato, inferir por calendario
     mins.forEach((m,i)=>segments.push({fest:p.festivo!=null?!!p.festivo:isFestiveDate(m.t),radio,noct:paidNight.has(i)}));
     totalMin+=durMin;
@@ -618,8 +683,18 @@ function estimatePayroll(opts){
   // Peligrosidad con arma: total mensual del año trabajado prorrateado por
   // días naturales de presencia/31; variable = prorrateo − fija (año trabajado)
   const presenceDays=Math.max(0,daysInMonth-vacaciones-permiso-baja);
-  const peligTotal=r2(cw.peligArmaTotal*presenceDays/31);
-  const peligVar=Math.max(0,r2(cw.peligArmaTotal*presenceDays/31-cw.peligFija)); // sin redondear el total antes: conserva predicción feb-2027 al céntimo
+  // ¿Servicio con arma según la descripción? Sin descripción se asume con
+  // arma (comportamiento de siempre). Todo con arma = fórmula intacta;
+  // nada con arma = sin variable (queda la peligrosidad mínima fija);
+  // mixto = prorrateo por proporción de horas con arma.
+  const armaParts=parts.filter(p=>p.pluses&&typeof p.pluses.arma==='boolean');
+  const armaHours=armaParts.filter(p=>p.pluses.arma)
+    .reduce((a,p)=>a+hoursOf(p.start,p.end),0);
+  const armaKnownHours=armaParts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
+  const armaRatio=armaKnownHours>0?armaHours/armaKnownHours:1;
+  const peligTotal=r2(cw.peligArmaTotal*presenceDays/31*armaRatio);
+  const peligVar=armaRatio===0?0
+    :Math.max(0,r2(cw.peligArmaTotal*presenceDays/31*armaRatio-cw.peligFija)); // sin redondear el total antes: conserva predicción feb-2027 al céntimo
   const permisoHours=permiso*7; // retribuidas en salario base, sin peligrosidad
   const lines=[];
   const add=(label,qty,price,amount)=>{if(amount)lines.push({label,qty,price,amount:r2(amount)});};
@@ -649,8 +724,13 @@ function estimatePayroll(opts){
   if(plusHora)add(plusName+' (por hora)',r2(totalHours),plusHora,totalHours*plusHora);
   // Responsable de equipo (art. 43.d): 10% sueldo base año trabajado /162 por hora efectiva
   const respRate=cw.base/162*0.10;
-  const respAmount=opts.responsableEquipo?r2(totalHours*respRate):0;
-  if(respAmount)add('Plus Responsable de Equipo',r2(totalHours),r2(respRate),respAmount);
+  // Responsable: tilde manual = todas las horas; si la descripción lo trae
+  // en algunos turnos, solo esas horas (sin duplicar si la tilde está puesta)
+  const respDescHours=parts.filter(p=>p.pluses&&p.pluses.responsable)
+    .reduce((a,p)=>a+hoursOf(p.start,p.end),0);
+  const respHours=opts.responsableEquipo?totalHours:respDescHours;
+  const respAmount=respHours?r2(respHours*respRate):0;
+  if(respAmount)add('Plus Responsable de Equipo',r2(respHours),r2(respRate),respAmount);
   const extraLinesStart=lines.length;
   add('Horas Extras Normales',r2(extraHours),cw.extra,extraHours*cw.extra);
   add('Plus Peligrosidad en Hora Extra',r2(extraHours),cw.extraPelig,extraHours*cw.extraPelig);
@@ -680,12 +760,14 @@ function estimatePayroll(opts){
   return{vacaciones,permiso,baja,detected,quinquenios,seniority,pagasProrrateadas,prorrateo:r2(prorrateo),extraPay,workYear:year,workMonth:month,payYear:payDate.getFullYear(),payMonth:payDate.getMonth()+1,
     daysInMonth,activeDays,presenceDays,peligTotal,peligVar,permisoHours,threshold:r2(threshold),totalHours:r2(totalHours),extraHours:r2(extraHours),
     radioHours:r2(radioOrd+radioExt),festHours:r2(festOrd+festExt),noctHours:r2(noctOrd+noctExt),
-    specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,lines,deductions:ded,gross,extrasAmount,
+    specialNights:specialNights.size,pendingPosts,responsableRate:r2(respRate),responsableAmount:respAmount,
+    armaRatio:r2(armaRatio),armaHours:r2(armaHours),plusDescParts:armaParts.length,lines,deductions:ded,gross,extrasAmount,
     ss:r2(totalDed-ded[0].amount-(sindicato||0)),irpf:ded[0].amount,totalDed,net:r2(gross-totalDed)};
 }
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
+const escHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDay=d=>d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
 function shiftText(parts){return parts.map(p=>p.post+' '+p.start+'–'+p.end).join(' + ');}
 function restText(day,parts){
@@ -789,7 +871,11 @@ function wireEditor(){
     const parts=[...document.querySelectorAll('#editor-parts .part')].map(r=>({
       post:r.querySelector('.p-post').value,start:r.querySelector('.p-start').value||'06:00',end:r.querySelector('.p-end').value||'18:00'}));
     const vk=keyOf(view);state.months[vk]=state.months[vk]||{days:{}};
-    const prevFestivo=state.months[vk].days[editingDay]&&state.months[vk].days[editingDay].festivo;
+    const prevDay=state.months[vk].days[editingDay];
+    const prevFestivo=prevDay&&prevDay.festivo;
+    // Editar a mano no borra descripción/pluses leídos de la orden
+    parts.forEach(p=>{const q=prevDay&&prevDay.parts.find(x=>x.start===p.start);
+      if(q&&q.desc)p.desc=q.desc;if(q&&q.pluses)p.pluses={...q.pluses};});
     if(parts.length){state.months[vk].days[editingDay]={parts};
       if(prevFestivo!=null)state.months[vk].days[editingDay].festivo=prevFestivo;}
     else delete state.months[vk].days[editingDay];
@@ -814,6 +900,9 @@ function wireEditor(){
 }
 
 /* ---------- Importación: revisión ---------- */
+const PLUS_LS='maz-plus-descripciones-v1';
+function loadPlusMap(){try{return JSON.parse(localStorage.getItem(PLUS_LS))||{};}catch(e){return{};}}
+function savePlusMap(map){try{localStorage.setItem(PLUS_LS,JSON.stringify(map));}catch(e){}}
 let pending=null;
 let reviewQueue=[]; // meses elegidos de un PDF histórico, pendientes de revisión
 let reviewTotal=0,reviewSaved=0;
@@ -883,7 +972,8 @@ function showReview(res,sourceLabel){
   const mName=res.month?MONTHS[res.month-1]:MONTHS[view.getMonth()];
   const yr=res.year||view.getFullYear();
   let html='<p>'+sourceLabel+' · '+res.days.length+' días detectados. Desmarca lo que sobre; ⚠️ = dudoso, revísalo. Puedes corregir las horas.</p>';
-  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Con radioscopia ya viene puesto: 12 horas = GARITA (día o noche) y 8 horas = MOSTRADOR. Sin radioscopia solo tienes que elegir SALA o RONDAS. Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>';
+  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Con radioscopia ya viene puesto: 12 horas = GARITA (día o noche) y 8 horas = MOSTRADOR. Sin radioscopia solo tienes que elegir SALA o RONDAS. Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>'+
+    '<p><b>Pluses:</b> se leen de la descripción «SERVICIO-PRODUCTO» de cada turno (con arma, radioscopia…) y alimentan el cálculo de nómina. Si una descripción no se reconoce, te la muestro tal cual para que indiques qué plus lleva; quedará guardado en tu móvil para la próxima vez.</p>';
   html+='<p id="review-totals"></p>';
   html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
     '<label>Año <input id="review-year" type="number" value="'+yr+'" style="width:6em"></label></p><ul class="review-list">';
@@ -897,9 +987,27 @@ function showReview(res,sourceLabel){
     const postBtns=res.source==='orden'
       ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
       :part.post;
-    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"'+(d.festivo!=null?' data-festivo="'+(d.festivo?'1':'0')+'"':'')+'> <b>Día '+d.day+(d.festivo?' *':'')+'</b>'+(d.festivo?' (festivo)':'')+': </label>'+postBtns+' '+
+    const plusAttrs=part.desc?' data-desc="'+escHtml(part.desc)+'" data-arma="'+(part.pluses&&part.pluses.arma?'1':'0')+
+      '" data-radio="'+(part.pluses&&part.pluses.radioscopia?'1':'0')+
+      '" data-resp="'+(part.pluses&&part.pluses.responsable?'1':'0')+'"':'';
+    let plusHtml='';
+    if(part.desc){
+      const chips=Object.keys(PLUS_LABEL).filter(k=>part.pluses&&part.pluses[k])
+        .map(k=>PLUS_LABEL[k]).join(' · ');
+      plusHtml='<br><small>«'+escHtml(part.desc)+'»'+
+        (chips?' → pluses: <b>'+chips+'</b>':' → sin pluses detectados')+
+        (part.plusSaved?' (guardado por ti)':'')+'</small>';
+      if(part.unknown&&part.unknown.length){
+        plusHtml+='<br><small>⚠️ Descripción no reconocida ('+escHtml(part.unknown.join(', ').toLowerCase())+
+          '). Indica qué plus lleva este servicio; se guardará para próximas órdenes:</small><br>'+
+          Object.keys(PLUS_LABEL).map(k=>'<label><input type="checkbox" class="plus-choice" data-plus="'+k+'"'+
+            (part.pluses&&part.pluses[k]?' checked':'')+'> '+PLUS_LABEL[k]+'</label>').join(' ')+
+          ' <small>(sin marcar ninguno = sin plus)</small>';
+      }
+    }
+    html+='<li'+(bad?' class="invalid"':'')+'><label><input type="checkbox" class="review-part" checked data-day="'+d.day+'" data-post="'+(part.post||'')+'"'+(d.festivo!=null?' data-festivo="'+(d.festivo?'1':'0')+'"':'')+plusAttrs+'> <b>Día '+d.day+(d.festivo?' *':'')+'</b>'+(d.festivo?' (festivo)':'')+': </label>'+postBtns+' '+
       '<input type="time" class="review-start" value="'+part.start+'">–<input type="time" class="review-end" value="'+part.end+'">'+
-      ((part.uncertain||bad)?' ⚠️':'')+'</li>';
+      ((part.uncertain||bad)?' ⚠️':'')+plusHtml+'</li>';
    }
   }
   html+='</ul><p class="err" id="review-error"></p>';
@@ -912,6 +1020,15 @@ function showReview(res,sourceLabel){
     try{localStorage.setItem('maz-ultimo-puesto',btn.dataset.postBtn);}catch(e){}
     updateReviewTotals();
   });
+  // Misma descripción no reconocida en varios días: elegir una vez vale para todos
+  box.querySelectorAll('.plus-choice').forEach(cb=>cb.addEventListener('change',()=>{
+    const li=cb.closest('li'),desc=li.querySelector('.review-part').dataset.desc;
+    box.querySelectorAll('.review-part').forEach(rp=>{
+      if(rp.dataset.desc!==desc)return;
+      rp.closest('li').querySelectorAll('.plus-choice').forEach(o=>{
+        if(o.dataset.plus===cb.dataset.plus)o.checked=cb.checked;});
+    });
+  }));
   updateReviewTotals();
   box.scrollIntoView({behavior:'smooth'});
 }
@@ -928,12 +1045,24 @@ function wireImport(){
       updateReviewTotals();bad[0].closest('li').scrollIntoView({behavior:'smooth',block:'center'});return;}
     if(!checked.length&&!checkedAbs.length){$('review-error').textContent='No hay ningún día seleccionado.';return;}
     const imported={};
+    const plusMap=loadPlusMap();let plusMapDirty=false;
     checked.forEach(cb=>{
       const li=cb.closest('li'),day=+cb.dataset.day;
       imported[day]=imported[day]||{day,parts:[]};
       if(cb.dataset.festivo!=null)imported[day].festivo=cb.dataset.festivo==='1';
-      imported[day].parts.push({post:cb.dataset.post||'PENDIENTE',start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value});
+      const part={post:cb.dataset.post||'PENDIENTE',start:li.querySelector('.review-start').value,end:li.querySelector('.review-end').value};
+      if(cb.dataset.desc){
+        part.desc=cb.dataset.desc;
+        const choices=li.querySelectorAll('.plus-choice');
+        if(choices.length){ // descripción no reconocida: manda lo indicado por el usuario
+          part.pluses={arma:false,radioscopia:false,responsable:false};
+          choices.forEach(c=>{part.pluses[c.dataset.plus]=c.checked;});
+          plusMap[plusDescKey(cb.dataset.desc)]={...part.pluses};plusMapDirty=true;
+        }else part.pluses={arma:cb.dataset.arma==='1',radioscopia:cb.dataset.radio==='1',responsable:cb.dataset.resp==='1'};
+      }
+      imported[day].parts.push(part);
     });
+    if(plusMapDirty)savePlusMap(plusMap);
     checkedAbs.forEach(cb=>{
       const day=+cb.dataset.day;
       imported[day]={day,parts:[],tipo:cb.dataset.tipo};
@@ -980,7 +1109,7 @@ async function readPDF(file){
     }
     pagesItems.push(items);
   }
-  return parsePDFPages(pagesItems);
+  return parsePDFPages(pagesItems,loadPlusMap());
 }
 let alignState=null;
 async function preparePhotoAlign(file){
@@ -1176,6 +1305,7 @@ function renderPayroll(){
   sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
     '<b>'+est.extraHours+' h extras</b>'+(est.noctHours?', '+est.noctHours+' h nocturnas':'')+
+    (est.plusDescParts?' · pluses leídos de la orden: '+(est.armaRatio===1?'con arma':est.armaRatio===0?'sin arma':'con arma '+est.armaHours+' h')+', '+est.radioHours+' h de radioscopia':'')+
     (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto PENDIENTE: radioscopia no contada en ellos':'')+
     (est.permiso?' · '+est.permiso+' día(s) de permiso retribuido marcados ('+est.permisoHours+' h a 7 h/día, incluidas en el salario base; sin peligrosidad esos días)':'')+'</p>'+
     '<div class="pay-grid">'+
@@ -1273,4 +1403,4 @@ document.addEventListener('DOMContentLoaded',()=>{
   wireEditor();wireImport();wirePayroll();render();
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT,detectPluses,plusDescKey,PLUS_LABEL};
