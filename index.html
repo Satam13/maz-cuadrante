@@ -45,6 +45,8 @@ table.pay{width:100%;border-collapse:collapse;font-size:.92em}
 table.pay td,table.pay th{padding:5px 4px;border-bottom:1px solid #26314a;text-align:right}
 table.pay td:first-child,table.pay th:first-child{text-align:left}
 table.pay tr.total td{font-weight:800;color:#d4af37}
+.hist-scroll{overflow-x:auto}
+table.hist td,table.hist th{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -96,6 +98,10 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <p><small><b>Plus de servicio:</b> no es del convenio, es una mejora de la empresa para ese servicio; pon el importe que te paguen a ti.</small></p>
 <p><small><b>Responsable de equipo</b> (convenio art. 43.d): 10% del sueldo base por hora trabajada; 0,72 €/h en 2026, 0,74 €/h en 2027; no entra en pagas extra.</small></p>
 </div>
+<div id="pay-summary" style="margin-top:10px"></div>
+<p><button id="pay-detail-btn">Ampliar desglose</button> <button id="pay-settings-btn" aria-expanded="false" aria-controls="pay-settings">⚙️ Mis datos</button></p>
+<div id="pay-detail" hidden></div>
+<div id="pay-settings" hidden>
 <div class="row">
 <label>Fecha de ingreso <input id="pay-hire" type="date"></label>
 <label>Quinquenios <input id="pay-quinquenios" type="number" min="0" max="10" step="1" style="width:5em"></label>
@@ -122,21 +128,29 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <div class="row" style="margin-top:8px">
 <label><input id="pay-responsable" type="checkbox"> Responsable de equipo</label>
 </div>
+<div class="row" style="margin-top:8px">
+<label>Días de vacaciones al año <input id="pay-vac-ano" type="number" min="0" max="60" step="1" style="width:5em"></label>
+<label><input id="pay-dia-personal" type="checkbox"> Día personal ya disfrutado este año</label>
+</div>
 <p><small>Tus datos (antigüedad, pagas prorrateadas, IRPF, nocturnidad, cuota sindical, plus de servicio y responsable de equipo) quedan guardados en este móvil: no hay que volver a meterlos al reabrir ni al cargar otra orden de trabajo.</small></p>
-<div id="pay-summary" style="margin-top:10px"></div>
-<p><button id="pay-detail-btn">Ampliar desglose</button></p>
-<div id="pay-detail" hidden></div>
+</div>
+</section>
+
+<section class="card" id="historico"><h2>📊 Mi histórico</h2>
+<div id="hist-summary"></div>
+<p><button id="hist-btn" aria-expanded="false" aria-controls="hist-detail">Ver histórico</button></p>
+<div id="hist-detail" hidden></div>
 </section>
 
 </main>
 <footer style="text-align:center;color:#9aa7bb;font-size:.85em;padding:4px 12px 18px;line-height:1.5">
 <div><b style="color:#d4af37">Vigía</b> · Creado por M. Aranda</div>
 <div>Director de Seguridad · Delegado de Protección de Datos</div>
-<div><small>Versión v25</small></div>
+<div><small>Versión v26</small></div>
 <div>Contacto: <a href="mailto:manuelarandazamora@gmail.com" style="color:#d4af37">manuelarandazamora@gmail.com</a></div>
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>

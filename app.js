@@ -756,6 +756,44 @@ function estimatePayroll(opts){
     ss:r2(totalDed-ded[0].amount-(sindicato||0)),irpf:ded[0].amount,totalDed,net:r2(gross-totalDed)};
 }
 
+/* Estimación de un mes con los ajustes guardados (para el mes en pantalla
+   y para el histórico). absOverride solo para el mes en pantalla, donde
+   vacaciones/permiso son editables; en el histórico mandan los detectados
+   de la orden de cada mes. */
+function estimateForMonth(year,month,days,s,absOverride){
+  s=s||{};const det=absenceCounts(days);
+  return estimatePayroll({year,month,days,baja:det.baja,hireDate:s.hire||'',
+    quinquenios:+s.quinquenios||0,pagasProrrateadas:s.pagasProrrateadas!==false,
+    irpfPct:s.irpf!=null?+s.irpf:12.5,
+    nocturnidadRate:s.noct!=null?+s.noct:payConstants(year).nocturnidad,
+    vacaciones:absOverride&&absOverride.vac!=null?+absOverride.vac||0:det.vac,
+    permiso:absOverride&&absOverride.permiso!=null?+absOverride.permiso||0:det.permiso,
+    sindicato:s.sindicato!=null?+s.sindicato||0:14,
+    plusServicioNombre:s.plusNombre,plusServicioMes:+s.plusMes||0,
+    plusServicioHora:+s.plusHora||0,responsableEquipo:!!s.responsable});
+}
+/* Histórico: una fila por mes importado + totales del año pedido.
+   Vacaciones restantes = días/año (ajuste editable) − disfrutadas
+   detectadas en los meses importados de ese año. Día personal: contador
+   manual (la orden no lo distingue del resto de permisos). */
+function historicoSummary(months,year,s){
+  s=s||{};const vacAno=s.vacAno!=null?+s.vacAno:31;
+  const rows=Object.keys(months||{}).sort().map(k=>{
+    const[y,m]=k.split('-').map(Number),days=(months[k]||{}).days||{};
+    const est=estimateForMonth(y,m,days,s),det=absenceCounts(days);
+    return{key:k,year:y,month:m,hours:est.totalHours,extraHours:est.extraHours,
+      festHours:est.festHours,noctHours:est.noctHours,vac:det.vac,
+      permiso:det.permiso,baja:det.baja,net:est.net};
+  });
+  const yr=rows.filter(r=>r.year===year),r2=v=>Math.round(v*100)/100;
+  const vacUsed=yr.reduce((a,r)=>a+r.vac,0);
+  return{rows,year,monthsInYear:yr.length,
+    extraHoursYear:r2(yr.reduce((a,r)=>a+r.extraHours,0)),
+    vacUsed,vacAno,vacLeft:vacAno-vacUsed,
+    permisoYear:yr.reduce((a,r)=>a+r.permiso,0),
+    diaPersonal:!!s.diaPersonal};
+}
+
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
 const POST_NAMES_LS='maz-post-names-v1';
@@ -1151,7 +1189,7 @@ async function readPDF(file){
 /* ---------- UI estimador nómina ---------- */
 const PAY_LS='maz-payroll-v1';
 let paySettings={hire:'',quinquenios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
-  plusNombre:'Plus de servicio',plusMes:0,plusHora:0,responsable:false,pagasProrrateadas:true};
+  plusNombre:'Plus de servicio',plusMes:0,plusHora:0,responsable:false,pagasProrrateadas:true,vacAno:31,diaPersonal:false};
 try{const saved=JSON.parse(localStorage.getItem(PAY_LS)||'{}');
   paySettings={...paySettings,...saved};
   if(saved.quinquenios==null&&saved.trienios)paySettings.quinquenios=saved.trienios/2; // migración: 4 trienios = 2 quinquenios
@@ -1177,7 +1215,7 @@ function renderPayroll(){
   if(paySettings.noct==null)$('pay-noct').value=payConstants(y).nocturnidad.toFixed(2);
   if(!monthLoaded(vk)){
     sum.innerHTML='<p>Sin cuadrante cargado para '+MONTHS[m-1]+' '+y+'. Carga la orden de trabajo o el cuadrante de ese mes y te estimo la nómina del mes siguiente.</p>';
-    $('pay-detail').innerHTML='';return;
+    $('pay-detail').innerHTML='';renderHistorico(null);return;
   }
   updateAntiguedadInfo();
   // Ausencias detectadas de la orden/cuadrante: rellenan vac/permiso (editables)
@@ -1192,12 +1230,9 @@ function renderPayroll(){
     'Detectado de la orden: '+[det.vac?det.vac+' días de vacaciones':null,det.permiso?det.permiso+' días de permiso retribuido':null,det.baja?det.baja+' días de baja':null].filter(Boolean).join(', ')+
     '. Campos de vacaciones/permiso rellenados automáticamente; puedes corregirlos.'+
     (det.baja?' <b>Baja:</b> sin pluses de servicio esos días; la prestación de IT <b>no</b> está calculada en esta estimación (no se inventa importe), así que el neto real variará.':''):'';
-  const est=estimatePayroll({year:y,month:m,days:monthData(vk).days,baja:det.baja,hireDate:paySettings.hire,
-    quinquenios:+paySettings.quinquenios||0,pagasProrrateadas:paySettings.pagasProrrateadas!==false,
-    irpfPct:+paySettings.irpf,nocturnidadRate:+$('pay-noct').value,vacaciones:+paySettings.vac||0,
-    permiso:+paySettings.permiso||0,sindicato:+paySettings.sindicato||0,
-    plusServicioNombre:paySettings.plusNombre,plusServicioMes:+paySettings.plusMes||0,
-    plusServicioHora:+paySettings.plusHora||0,responsableEquipo:!!paySettings.responsable});
+  const est=estimateForMonth(y,m,monthData(vk).days,
+    {...paySettings,noct:paySettings.noct!=null?paySettings.noct:+$('pay-noct').value},
+    {vac:+paySettings.vac||0,permiso:+paySettings.permiso||0});
   const payName=MONTHS[est.payMonth-1]+' '+est.payYear;
   sum.innerHTML='<p>Trabajo de <b>'+MONTHS[m-1]+' '+y+'</b> → se cobra en la nómina de <b>'+payName+'</b>: '+
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
@@ -1223,6 +1258,29 @@ function renderPayroll(){
     (est.extraPay?'<tr><td>Más paga extra de '+est.extraPay.name+' (aparte)</td><td></td><td>'+eur(est.extraPay.gross)+' bruto</td><td>'+eur(est.extraPay.net)+' neto est.</td></tr>':'')+
     '</table>'+
     '<p><small>Estimación: la nómina real puede variar por regularizaciones (IRPF, radioscopia, horas), festivos locales y conceptos no cargados en el cuadrante.</small></p>';
+  renderHistorico(est);
+}
+function renderHistorico(currentEst){
+  const box=$('hist-summary');if(!box)return;
+  const y=view.getFullYear(),m=view.getMonth()+1;
+  const h=historicoSummary(state.months,y,paySettings);
+  const netoTxt=currentEst?eur(currentEst.net):'—';
+  box.innerHTML='<div class="pay-grid">'+
+    '<div class="pay-box">Horas extras '+y+'<b>'+h.extraHoursYear+' h</b></div>'+
+    '<div class="pay-box">Vacaciones '+y+'<b>'+h.vacUsed+' disfrutadas · '+h.vacLeft+' restantes</b></div>'+
+    '<div class="pay-box">Neto estimado '+MONTHS[m-1]+'<b>'+netoTxt+'</b></div></div>'+
+    '<p style="margin:8px 0 0"><small>Según los meses importados de '+y+
+    (h.monthsInYear?' ('+h.monthsInYear+' mes'+(h.monthsInYear===1?'':'es')+')':' (ninguno todavía)')+
+    '. Vacaciones: '+h.vacAno+' días/año (editable en ⚙️ Mis datos). Día personal: '+
+    (h.diaPersonal?'ya disfrutado':'sin disfrutar')+'.</small></p>';
+  const det=$('hist-detail');if(!det)return;
+  if(!h.rows.length){det.innerHTML='<p><small>Todavía no hay meses importados. Sube tu orden de trabajo y aquí verás tu año.</small></p>';return;}
+  const num=v=>String(v).replace('.',',');
+  det.innerHTML='<div class="hist-scroll"><table class="pay hist"><tr><th>Mes</th><th>Horas</th><th>Extras</th><th>Festivos</th><th>Noct.</th><th>Vac.</th><th>Permiso</th><th>Neto est.</th></tr>'+
+    h.rows.map(r=>'<tr'+(r.year===y&&r.month===m?' class="total"':'')+'><td>'+MONTHS[r.month-1]+' '+r.year+'</td><td>'+num(r.hours)+'</td><td>'+num(r.extraHours)+'</td><td>'+num(r.festHours)+' h</td><td>'+num(r.noctHours)+' h</td><td>'+r.vac+'</td><td>'+r.permiso+'</td><td>'+eur(r.net)+'</td></tr>').join('')+
+    '</table></div>'+
+    (h.rows.length===1?'<p><small>Solo hay un mes importado: importa más meses (o la orden histórica completa) para ver tu año entero.</small></p>':'')+
+    '<p><small>Neto estimado con tus ajustes actuales; vacaciones y permiso, los detectados en la orden de cada mes.</small></p>';
 }
 function wirePayroll(){
   $('pay-hire').value=paySettings.hire||'';$('pay-quinquenios').value=paySettings.quinquenios;
@@ -1233,6 +1291,8 @@ function wirePayroll(){
   $('pay-plus-nombre').value=paySettings.plusNombre||'Plus de servicio';
   $('pay-plus-mes').value=paySettings.plusMes||0;$('pay-plus-hora').value=paySettings.plusHora||0;
   $('pay-responsable').checked=!!paySettings.responsable;
+  $('pay-vac-ano').value=paySettings.vacAno!=null?paySettings.vacAno:31;
+  $('pay-dia-personal').checked=!!paySettings.diaPersonal;
   const upd=e=>{const manualAbs=e&&e.target&&['pay-vac','pay-permiso'].includes(e.target.id);
     paySettings={...paySettings,autoAbsenceSig:paySettings.autoAbsenceSig,
     manualAbsenceMonth:manualAbs?keyOf(view):paySettings.manualAbsenceMonth,
@@ -1241,17 +1301,27 @@ function wirePayroll(){
     irpf:+$('pay-irpf').value||0,noct:+$('pay-noct').value,vac:+$('pay-vac').value||0,
     permiso:+$('pay-permiso').value||0,sindicato:+$('pay-sindicato').value||0,
     plusNombre:$('pay-plus-nombre').value,plusMes:+$('pay-plus-mes').value||0,
-    plusHora:+$('pay-plus-hora').value||0,responsable:$('pay-responsable').checked};savePay();renderPayroll();};
+    plusHora:+$('pay-plus-hora').value||0,responsable:$('pay-responsable').checked,
+    vacAno:+$('pay-vac-ano').value||0,diaPersonal:$('pay-dia-personal').checked};savePay();renderPayroll();};
   $('pay-hire').addEventListener('input',upd);
   ['pay-quinquenios','pay-irpf','pay-noct','pay-vac','pay-permiso','pay-sindicato',
-   'pay-plus-nombre','pay-plus-mes','pay-plus-hora']
+   'pay-plus-nombre','pay-plus-mes','pay-plus-hora','pay-vac-ano']
     .forEach(id=>$(id).addEventListener('input',upd));
   $('pay-responsable').addEventListener('change',upd);
   $('pay-pagas-prorrateadas').addEventListener('change',upd);
+  $('pay-dia-personal').addEventListener('change',upd);
   updateAntiguedadInfo();
   $('pay-detail-btn').onclick=()=>{
     const d=$('pay-detail');d.hidden=!d.hidden;
     $('pay-detail-btn').textContent=d.hidden?'Ampliar desglose':'Ocultar desglose';};
+  $('pay-settings-btn').onclick=()=>{
+    const d=$('pay-settings');d.hidden=!d.hidden;
+    $('pay-settings-btn').setAttribute('aria-expanded',String(!d.hidden));
+    $('pay-settings-btn').textContent=d.hidden?'⚙️ Mis datos':'⚙️ Ocultar mis datos';};
+  $('hist-btn').onclick=()=>{
+    const d=$('hist-detail');d.hidden=!d.hidden;
+    $('hist-btn').setAttribute('aria-expanded',String(!d.hidden));
+    $('hist-btn').textContent=d.hidden?'Ver histórico':'Ocultar histórico';};
 }
 
 function trialBanner(){
@@ -1300,4 +1370,4 @@ document.addEventListener('DOMContentLoaded',()=>{
   wireEditor();wireImport();wirePayroll();render();
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT,detectPluses,plusDescKey,PLUS_LABEL,POST_KEYS,POST_NAMES_DEFAULT,normalizePostNames,postLabel,buildICS};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT,detectPluses,plusDescKey,PLUS_LABEL,POST_KEYS,POST_NAMES_DEFAULT,normalizePostNames,postLabel,buildICS,estimateForMonth,historicoSummary};
