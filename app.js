@@ -480,10 +480,12 @@ function validTimeRange(start,end){
 }
 
 /* ---------- Avisos por calendario .ics (2-1-2027) ----------
-   Un evento por turno con dos avisos: la noche antes a las 21:00 y a las
-   05:00 del día del turno; si el turno empieza por la tarde/noche (o de
-   madrugada), el segundo aviso va 1 h antes del inicio. Horas flotantes
-   (hora local del móvil que lo importa) y alarmas relativas al inicio. */
+   Un evento por turno. Aviso 1 SIEMPRE: 1 h antes del inicio, sea mañana,
+   tarde o noche. Aviso 2 SOLO en turnos de mañana (inicio antes de las
+   12:00): la noche antes a las 21:00. Tarde/noche sin segundo aviso: el
+   vigilante de noche duerme de día y una alarma a media mañana lo
+   despertaría. Horas flotantes (hora local del móvil que lo importa) y
+   alarmas relativas al inicio. */
 function icsEscape(s){return String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');}
 function icsStamp(y,m,d,hh,mm){
   return y+String(m).padStart(2,'0')+String(d).padStart(2,'0')+'T'+String(hh).padStart(2,'0')+String(mm).padStart(2,'0')+'00';
@@ -510,21 +512,21 @@ function buildICS(year,month,days,postNames,now){
       const r=restTurn(d,p.post,p.start,p.end);
       const restTxt=(!p.post||p.post==='PENDIENTE')?'Puesto pendiente de asignar'
         :(r?('Descanso '+label+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+label+': —');
-      // Aviso noche antes 21:00 y aviso 05:00 (o 1 h antes si empieza tarde/madrugada)
+      // Aviso 1 siempre: 1 h antes. Aviso 2 solo mañana (<12:00): noche antes 21:00
       const startMin=sh*60+sm;
-      const nightBefore=startMin+3*60; // de 21:00 del día anterior al inicio
-      const morning=(startMin>=5*60&&startMin<12*60)?startMin-5*60:60;
       lines.push('BEGIN:VEVENT',
         'UID:vigia-'+year+String(month).padStart(2,'0')+String(d).padStart(2,'0')+'-'+p.start.replace(':','')+'-'+(p.post||'PENDIENTE')+'-'+i+'@vigia',
         'DTSTAMP:'+stamp,
         'DTSTART:'+icsStamp(year,month,d,sh,sm),
         'DTEND:'+icsStamp(endDate.getFullYear(),endDate.getMonth()+1,endDate.getDate(),eh,em),
         'SUMMARY:'+icsEscape(label+' '+p.start+'–'+p.end),
-        'DESCRIPTION:'+icsEscape(restTxt+' · Vigía'),
-        'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Mañana trabajas: '+label+' '+p.start+'–'+p.end),
-        'TRIGGER:'+icsTrigger(nightBefore),'END:VALARM',
-        'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Hoy trabajas: '+label+' '+p.start+'–'+p.end+' · '+restTxt),
-        'TRIGGER:'+icsTrigger(morning),'END:VALARM',
+        'DESCRIPTION:'+icsEscape(restTxt+' · Vigía'));
+      if(startMin<12*60){
+        lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Mañana trabajas: '+label+' '+p.start+'–'+p.end),
+          'TRIGGER:'+icsTrigger(startMin+3*60),'END:VALARM'); // 21:00 del día anterior
+      }
+      lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Hoy trabajas: '+label+' '+p.start+'–'+p.end+' · '+restTxt),
+        'TRIGGER:-PT1H','END:VALARM',
         'END:VEVENT');
       events++;
     });
@@ -843,7 +845,7 @@ function downloadICS(blob,fname,events,status){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
   document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-  status.textContent='Descargado '+fname+' con '+events+' turno(s): ábrelo para añadirlo a tu calendario (aviso la noche antes a las 21:00 y a las 05:00 de cada turno).';
+  status.textContent='Descargado '+fname+' con '+events+' turno(s): ábrelo para añadirlo a tu calendario (aviso 1 hora antes de cada turno; si entras de mañana, también la noche antes a las 21:00).';
 }
 async function addCalendarAlerts(){
   const y=view.getFullYear(),m=view.getMonth()+1,vk=keyOf(view);
@@ -864,7 +866,7 @@ async function addCalendarAlerts(){
     const shareData={title:'Vigía · Avisos de '+MONTHS[m-1]+' '+y,files:[file]};
     if(navigator.share&&navigator.canShare&&navigator.canShare(shareData)){
       await navigator.share(shareData);
-      status.textContent='Archivo de avisos listo: ábrelo o impórtalo en Google Calendar y tendrás aviso la noche antes (21:00) y a las 05:00 de cada turno.';
+      status.textContent='Archivo de avisos listo: ábrelo o impórtalo en Google Calendar y tendrás aviso 1 hora antes de cada turno y, si entras de mañana, también la noche antes a las 21:00.';
       return;
     }
   }catch(e){/* compartir falló: descargar el .ics directamente */}
