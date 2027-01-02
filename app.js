@@ -788,6 +788,7 @@ function historicoSummary(months,year,s){
   const yr=rows.filter(r=>r.year===year),r2=v=>Math.round(v*100)/100;
   const vacUsed=yr.reduce((a,r)=>a+r.vac,0);
   return{rows,year,monthsInYear:yr.length,
+    netYear:r2(yr.reduce((a,r)=>a+r.net,0)),
     extraHoursYear:r2(yr.reduce((a,r)=>a+r.extraHours,0)),
     vacUsed,vacAno,vacLeft:vacAno-vacUsed,
     permisoYear:yr.reduce((a,r)=>a+r.permiso,0),
@@ -1264,11 +1265,11 @@ function renderHistorico(currentEst){
   const box=$('hist-summary');if(!box)return;
   const y=view.getFullYear(),m=view.getMonth()+1;
   const h=historicoSummary(state.months,y,paySettings);
-  const netoTxt=currentEst?eur(currentEst.net):'—';
+  const netoTxt=h.monthsInYear?eur(h.netYear):'—';
   box.innerHTML='<div class="pay-grid">'+
     '<div class="pay-box">Horas extras '+y+'<b>'+h.extraHoursYear+' h</b></div>'+
     '<div class="pay-box">Vacaciones '+y+'<b>'+h.vacUsed+' disfrutadas · '+h.vacLeft+' restantes</b></div>'+
-    '<div class="pay-box">Neto estimado '+MONTHS[m-1]+'<b>'+netoTxt+'</b></div></div>'+
+    '<div class="pay-box">Neto acumulado '+y+'<b>'+netoTxt+'</b></div></div>'+
     '<p style="margin:8px 0 0"><small>Según los meses importados de '+y+
     (h.monthsInYear?' ('+h.monthsInYear+' mes'+(h.monthsInYear===1?'':'es')+')':' (ninguno todavía)')+
     '. Vacaciones: '+h.vacAno+' días/año (editable en ⚙️ Mis datos). Día personal: '+
