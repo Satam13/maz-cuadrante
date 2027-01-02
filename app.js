@@ -501,6 +501,8 @@ function buildICS(year,month,days,postNames,now){
   for(const d of Object.keys(days||{}).map(Number).sort((a,b)=>a-b)){
     const parts=(days[d]&&days[d].parts)||[];
     parts.forEach((p,i)=>{
+      // Defensivo: un tramo guardado sin horas válidas no debe tumbar el .ics entero
+      if(!p||!/^\d{2}:\d{2}$/.test(p.start||'')||!/^\d{2}:\d{2}$/.test(p.end||''))return;
       const[sh,sm]=p.start.split(':').map(Number),[eh,em]=p.end.split(':').map(Number);
       const endNextDay=(eh*60+em)<=(sh*60+sm);
       const endDate=new Date(year,month-1,d+(endNextDay?1:0));
@@ -837,30 +839,36 @@ async function shareMonth(){
   }
 }
 
+function downloadICS(blob,fname,events,status){
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  status.textContent='Descargado '+fname+' con '+events+' turno(s): ábrelo para añadirlo a tu calendario (aviso la noche antes a las 21:00 y a las 05:00 de cada turno).';
+}
 async function addCalendarAlerts(){
   const y=view.getFullYear(),m=view.getMonth()+1,vk=keyOf(view);
   const status=$('calendar-status');
   if(!monthLoaded(vk)){status.textContent='Carga primero el cuadrante de este mes para añadir sus avisos al calendario.';return;}
-  const{ics,events}=buildICS(y,m,monthData(vk).days,postNames,new Date());
+  let ics,events;
+  try{({ics,events}=buildICS(y,m,monthData(vk).days,postNames,new Date()));}
+  catch(e){status.textContent='No se pudo generar el archivo de avisos. Prueba de nuevo.';return;}
   if(!events){status.textContent='Este mes no tiene turnos cargados: no hay avisos que añadir.';return;}
   const fname='vigia-avisos-'+vk+'.ics';
   const blob=new Blob([ics],{type:'text/calendar;charset=utf-8'});
-  const file=new File([blob],fname,{type:'text/calendar'});
-  const shareData={title:'Vigía · Avisos de '+MONTHS[m-1]+' '+y,files:[file]};
+  // Compartir es solo el primer intento: en Android Chrome canShare puede
+  // decir que sí y luego navigator.share rechazar el .ics (tipo no
+  // compartible o sin app destino). Si compartir falla o no está
+  // disponible, se cae SIEMPRE a la descarga directa, nunca a un error.
   try{
-    if(navigator.canShare&&navigator.canShare(shareData)){
+    const file=new File([blob],fname,{type:'text/calendar'});
+    const shareData={title:'Vigía · Avisos de '+MONTHS[m-1]+' '+y,files:[file]};
+    if(navigator.share&&navigator.canShare&&navigator.canShare(shareData)){
       await navigator.share(shareData);
       status.textContent='Archivo de avisos listo: ábrelo o impórtalo en Google Calendar y tendrás aviso la noche antes (21:00) y a las 05:00 de cada turno.';
-    }else{
-      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
-      document.body.appendChild(a);a.click();a.remove();
-      setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-      status.textContent='Te he descargado '+fname+' con '+events+' turno(s). Ábrelo para importarlo en Google Calendar: aviso la noche antes (21:00) y a las 05:00 de cada turno.';
+      return;
     }
-  }catch(e){
-    if(e&&e.name==='AbortError'){status.textContent='Avisos cancelados.';return;}
-    status.textContent='No se pudo generar el archivo de avisos. Prueba de nuevo.';
-  }
+  }catch(e){/* compartir falló: descargar el .ics directamente */}
+  downloadICS(blob,fname,events,status);
 }
 let editingDay=null;
 function editDay(d){
