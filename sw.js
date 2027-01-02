@@ -1,5 +1,5 @@
-const C='maz-cuadrante-v22';
-const ASSETS=['.','index.html','app.js?v=22','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-180.png','icons/logo.png'];
+const C='maz-cuadrante-v23';
+const ASSETS=['.','index.html','app.js?v=23','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-180.png','icons/logo.png'];
 self.addEventListener('install',e=>{
   // cache:'reload' salta la caché HTTP: sin esto, la precarga puede guardar
   // el app.js/index.html viejos dentro de la caché nueva y la app nunca se actualiza.
@@ -31,7 +31,7 @@ self.addEventListener('fetch',e=>{
         .then(hit=>hit||caches.match('index.html'))));
     return;
   }
-  // Resto (iconos, manifest, CDN de pdf.js/tesseract): cache-first.
+  // Resto (iconos, manifest, CDN de pdf.js): cache-first.
   e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request).then(res=>{
     const copy=res.clone();
     if(res.ok&&(url.origin===self.location.origin||e.request.url.includes('cdnjs')||e.request.url.includes('jsdelivr')||e.request.url.includes('tessdata')))

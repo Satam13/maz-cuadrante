@@ -33,12 +33,6 @@ button.primary{background:#d4af37;color:#111;font-weight:700;border-color:#d4af3
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.spacer{flex:1}
 .part{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}select,input{background:#0b0e14;color:#e8ecf3;border:1px solid #33415e;border-radius:8px;padding:8px}
 .review-list{max-height:300px;overflow:auto}.err{color:#ff8a8a}small{color:#9aa7bb}
-#align-wrap{position:relative;touch-action:none;user-select:none;border-radius:10px;overflow:hidden;background:#000}
-#align-img{display:block;width:100%}
-#align-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.handle{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#d4af37;border:3px solid #111;touch-action:none;cursor:grab;z-index:2}
-.align-sliders{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;margin:10px 0}
-.align-sliders input[type=range]{width:100%}
 .review-list li{margin:4px 0}.review-list input[type=time]{padding:4px;width:7.2em}
 .review-list li.invalid{outline:2px solid #ff5252;border-radius:8px;padding:2px 4px}
 #review-totals{font-weight:800;color:#d4af37}
@@ -61,24 +55,12 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 </section>
 
 <section class="card"><button class="info-btn" type="button" data-info="info-cargar" aria-expanded="false" aria-controls="info-cargar" aria-label="Información sobre cargar el cuadrante" title="Información">i</button><h2>📥 Cargar mi cuadrante</h2>
-<p class="summary-line">Sube la <b>orden de trabajo</b> que te llega al correo personal.</p>
+<p class="summary-line">Sube el PDF de tu <b>orden de trabajo</b> o <b>cuadrante</b>, el que te llega al correo personal.</p>
 <div class="info-box" id="info-cargar" hidden>
-<p><b>Vía recomendada:</b> sube el PDF de la <b>orden de trabajo</b> que te llega al correo personal. Trae tus días y horarios exactos; solo tendrás que tocar el puesto de cada día. Si subes la <b>orden histórica</b> con varios meses, la app te preguntará qué mes o meses quieres cargar. También vale el PDF del cuadrante por puestos o una <b>foto</b> de frente, con la tabla llenando el ancho, recta y sin reflejos. Se lee solo y te pide revisión antes de guardar. Tu cuadrante queda solo en tu móvil, sin cuentas.</p>
+<p>Sube el PDF de tu <b>orden de trabajo</b> o <b>cuadrante</b>, el que te llega al correo personal. Trae tus días y horarios exactos; solo tendrás que tocar el puesto de cada día. Si subes la <b>orden histórica</b> con varios meses, la app te preguntará qué mes o meses quieres cargar. Se lee solo y te pide revisión antes de guardar. Tu cuadrante queda solo en tu móvil, sin cuentas.</p>
 </div>
-<label class="file">Subir PDF o foto<input id="file-input" type="file" accept="application/pdf,image/*" hidden></label>
+<label class="file">Subir PDF<input id="file-input" type="file" accept="application/pdf,.pdf" hidden></label>
 <p id="import-status"></p>
-<div id="align" hidden><h3>Ajusta la rejilla sobre la foto</h3>
-<p>Arrastra las <b>esquinas doradas</b> (o la rejilla entera) hasta que cada columna caiga sobre su día y cada fila sobre su puesto: GARITA, MOSTRADOR, SALA, RONDAS. Afina con los controles si hace falta.</p>
-<div id="align-wrap"><img id="align-img" alt="Foto del cuadrante"><canvas id="align-canvas"></canvas>
-<div class="handle" data-h="nw"></div><div class="handle" data-h="ne"></div><div class="handle" data-h="sw"></div><div class="handle" data-h="se"></div></div>
-<div class="align-sliders">
-<label>← → Posición X</label><input id="align-x" type="range" min="0" max="30" step="0.05">
-<label>↑ ↓ Posición Y</label><input id="align-y" type="range" min="0" max="70" step="0.05">
-<label>↔ Ancho</label><input id="align-w" type="range" min="50" max="100" step="0.05">
-<label>↕ Alto</label><input id="align-h" type="range" min="15" max="85" step="0.05">
-<label>∠ Inclinación</label><input id="align-slope" type="range" min="-4" max="4" step="0.05">
-</div>
-<p class="row"><button class="primary" id="align-read">Leer con esta rejilla</button><button id="align-cancel">Cancelar</button></p></div>
 <div id="month-picker" hidden><h3>Este PDF trae varios meses</h3><div id="month-picker-body"></div>
 <p class="row"><button class="primary" id="month-picker-confirm">Revisar mes(es) elegido(s)</button><button id="month-picker-all">Marcar todos</button><button id="month-picker-cancel">Cancelar</button></p></div>
 <div id="review" hidden><h3>Revisa lo que he leído</h3><div id="review-body"></div>
@@ -92,12 +74,24 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <p class="row"><button id="add-part">+ Añadir tramo</button><button class="primary" id="save-day">Guardar día</button><button id="free-day">Libre</button></p></div>
 <p class="row" style="margin-top:12px"><button class="primary" id="share-month">📲 Compartir cuadrante</button>
 <small>Genera una imagen del mes entero para enviarla por WhatsApp a la familia.</small></p>
-<p id="share-status"></p></section>
+<p id="share-status"></p>
+<p class="row"><button id="calendar-ics">🔔 Añadir avisos a mi calendario</button>
+<small>Genera un archivo (.ics) con cada turno de este mes y dos avisos: la noche antes a las 21:00 y a las 05:00. Impórtalo en Google Calendar.</small></p>
+<p id="calendar-status"></p>
+<details><summary>✏️ Nombres de mis puestos (opcional)</summary>
+<p><small>Pon el nombre que usáis en tu servicio. Si lo dejas vacío, se queda el de siempre. Queda guardado en tu móvil.</small></p>
+<div class="row">
+<label>GARITA <input class="post-name-input" data-post="GARITA" type="text" maxlength="24" placeholder="GARITA" style="width:9em"></label>
+<label>MOSTRADOR <input class="post-name-input" data-post="MOSTRADOR" type="text" maxlength="24" placeholder="MOSTRADOR" style="width:9em"></label>
+<label>SALA <input class="post-name-input" data-post="SALA" type="text" maxlength="24" placeholder="SALA" style="width:9em"></label>
+<label>RONDAS <input class="post-name-input" data-post="RONDAS" type="text" maxlength="24" placeholder="RONDAS" style="width:9em"></label>
+<label>PENDIENTE <input class="post-name-input" data-post="PENDIENTE" type="text" maxlength="24" placeholder="PENDIENTE" style="width:9em"></label>
+</div></details></section>
 
 <section class="card" id="payroll"><button class="info-btn" type="button" data-info="info-cobrar" aria-expanded="false" aria-controls="info-cobrar" aria-label="Información sobre el cálculo de la nómina" title="Información">i</button><h2>💶 ¿Cuánto voy a cobrar?</h2>
 <p class="summary-line">Lo trabajado este mes se cobra en la nómina del <b>mes siguiente</b>.</p>
 <div class="info-box" id="info-cobrar" hidden>
-<p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Pluses (arma, radioscopia) leídos de la descripción «SERVICIO-PRODUCTO» de la orden; sin descripción, radioscopia = GARITA/MOSTRADOR; festivo = día con asterisco (*) en la orden de trabajo; si subes foto/PDF del cuadrante, sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, conceptos no cargados; vacaciones, permiso retribuido y baja se detectan de la orden de trabajo.</small></p>
+<p><small>Estimación con la lógica contrastada con nóminas reales: lo trabajado en el mes que estás viendo se cobra en la nómina del <b>mes siguiente</b>. Umbral ordinario = días activos × 5,335 h; por encima, horas extras. Pluses (arma, radioscopia) leídos de la descripción «SERVICIO-PRODUCTO» de la orden; sin descripción, radioscopia = GARITA/MOSTRADOR; festivo = día con asterisco (*) en la orden de trabajo; si subes el PDF del cuadrante, sábado, domingo y festivos de España/Cataluña (sin festivos locales); nocturnidad 22:00–06:00 (con 4+ h nocturnas se paga la jornada hasta 8 h). Tablas 2026 y 2027 (+3,5%) del convenio estatal de empresas de seguridad. <b>Es una estimación</b>: puede variar por regularizaciones, IRPF real, conceptos no cargados; vacaciones, permiso retribuido y baja se detectan de la orden de trabajo.</small></p>
 <p><small><b>Pagas extras prorrateadas:</b> marcado, parte proporcional cada mes; sin marcar, paga completa aparte en marzo, julio y Navidad.</small></p>
 <p><small><b>Plus de servicio:</b> no es del convenio, es una mejora de la empresa para ese servicio; pon el importe que te paguen a ti.</small></p>
 <p><small><b>Responsable de equipo</b> (convenio art. 43.d): 10% del sueldo base por hora trabajada; 0,72 €/h en 2026, 0,74 €/h en 2027; no entra en pagas extra.</small></p>
@@ -138,11 +132,11 @@ table.pay tr.total td{font-weight:800;color:#d4af37}
 <footer style="text-align:center;color:#9aa7bb;font-size:.85em;padding:4px 12px 18px;line-height:1.5">
 <div><b style="color:#d4af37">Vigía</b> · Creado por M. Aranda</div>
 <div>Director de Seguridad · Delegado de Protección de Datos</div>
+<div><small>Versión v23</small></div>
 <div>Contacto: <a href="mailto:manuelarandazamora@gmail.com" style="color:#d4af37">manuelarandazamora@gmail.com</a></div>
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="app.js?v=22"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

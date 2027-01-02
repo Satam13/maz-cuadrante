@@ -15,6 +15,26 @@ const DAY_TABLE=[['SALA','MOSTRADOR','RONDAS','GARITA'],['GARITA','SALA','MOSTRA
 const G='GARITA',S='SALA',R='RONDAS';
 const NIGHT_TABLE={1:[G,S,R],2:[R,G,S],3:[S,R,G],4:[G,S,R],5:[R,G,S],6:[S,R,G],7:[G,S,R],8:[R,G,S],9:[S,R,G],10:[G,S,R],11:[R,G,S],12:[S,R,G],13:[G,S,R],14:[R,G,S],15:[S,R,G],16:[G,S,R],17:[R,G,S],18:[S,R,G],19:[G,S,R],20:[R,G,S],21:[S,R,G],22:[G,S,R],23:[S,R,G],24:[G,S,R],25:[R,G,S],26:[S,R,G],27:[G,S,R],28:[R,G,S],29:[G,S,R],30:[R,G,S],31:[S,R,G]};
 const MONTHS=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+
+/* ---------- Puestos personalizables (2-1-2027) ----------
+   El puesto interno (GARITA/MOSTRADOR/SALA/RONDAS/PENDIENTE) manda en
+   descansos, colores y nómina; el nombre visible lo elige el usuario
+   para su servicio y queda guardado en su móvil. Sin configurar nada,
+   se ven los nombres de siempre. */
+const POST_KEYS=['GARITA','MOSTRADOR','SALA','RONDAS','PENDIENTE'];
+const POST_NAMES_DEFAULT={GARITA:'GARITA',MOSTRADOR:'MOSTRADOR',SALA:'SALA',RONDAS:'RONDAS',PENDIENTE:'PENDIENTE'};
+function normalizePostNames(saved){
+  const out={...POST_NAMES_DEFAULT};
+  if(saved&&typeof saved==='object')for(const k of POST_KEYS){
+    const v=typeof saved[k]==='string'?saved[k].trim().slice(0,24):'';
+    if(v)out[k]=v;
+  }
+  return out;
+}
+function postLabel(post,names){
+  const n=normalizePostNames(names);
+  return n[post]||post||n.PENDIENTE;
+}
 const DEFAULT_TIMES={GARITA:['06:00','18:00'],MOSTRADOR:['06:00','14:00'],SALA:['06:00','18:00'],RONDAS:['06:00','18:00']};
 
 function restTurn(day,post,start,end){
@@ -155,7 +175,7 @@ function mergeImportedMonth(existing,importedDays){
       const post=(p.post&&p.post!=='PENDIENTE')?p.post:(match&&match.post?match.post:'PENDIENTE');
       const q={post,start:p.start,end:p.end};
       // Pluses leídos de la orden mandan; importación sin descripción
-      // (foto/cuadrante) no borra los ya guardados de ese tramo
+      // (cuadrante PDF) no borra los ya guardados de ese tramo
       const desc=p.desc||(match&&match.desc),pluses=p.pluses||(match&&match.pluses);
       if(desc)q.desc=desc;if(pluses)q.pluses={...pluses};
       return q;
@@ -164,7 +184,7 @@ function mergeImportedMonth(existing,importedDays){
     for(const q of cur)if(!merged.some(p=>p.start===q.start&&p.end===q.end))merged.push({...q});
     const prevFestivo=out.days[d.day].festivo;
     out.days[d.day]={parts:merged.sort((a,b)=>a.start.localeCompare(b.start))};
-    // Asterisco de la orden manda; importación sin asterisco (foto/PDF) no borra el dato
+    // Asterisco de la orden manda; importación sin asterisco (cuadrante PDF) no borra el dato
     if(d.festivo!=null)out.days[d.day].festivo=d.festivo;
     else if(prevFestivo!=null)out.days[d.day].festivo=prevFestivo;
   }
@@ -197,7 +217,7 @@ function parseItems(items,savedPlusMap){
   const seq=[];let last=0;
   for(const d of dayCols){if(+d.n>last){seq.push(d);last=+d.n;}}
   dayCols=seq;
-  if(dayCols.length<20)return{error:'No se ha podido leer la fila de días (1-31). Prueba con el PDF o una foto más recta y nítida.'};
+  if(dayCols.length<20)return{error:'No se ha podido leer la fila de días (1-31). Revisa que sea el PDF del cuadrante por puestos.'};
   const colW=dayCols.length>1?(dayCols[dayCols.length-1].x-dayCols[0].x)/(dayCols.length-1):20;
   // Bandas de fila: entre etiquetas
   const bands=rows.map((r,i)=>({post:r.post,y0:i===0?topY-(rows[1]? (rows[1].y-topY)/2:40):(rows[i-1].y+r.y)/2,y1:i===rows.length-1?r.y+((rows[i-1]?r.y-rows[i-1].y:80)): (r.y+rows[i+1].y)/2}));
@@ -345,7 +365,8 @@ const SHARE_COLORS={
   PERM:{bg:'#fef3c7',border:'#d97706',text:'#78350f'},
   BAJA:{bg:'#fee2e2',border:'#dc2626',text:'#7f1d1d'}
 };
-function buildShareModel(year,month,days){ // month 1-12
+function buildShareModel(year,month,days,postNames){ // month 1-12
+  const names=normalizePostNames(postNames);
   const ndays=new Date(year,month,0).getDate();
   const startDow=(new Date(year,month-1,1).getDay()+6)%7; // lunes=0
   const cells=[];let svc=0,hrs=0;const free=[];
@@ -357,7 +378,7 @@ function buildShareModel(year,month,days){ // month 1-12
     if(e&&e.parts&&e.parts.length){
       svc++;hrs+=e.parts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
       kind=e.parts.length===1?(SHARE_COLORS[e.parts[0].post]?e.parts[0].post:'PENDIENTE'):'SALA';
-      lines=e.parts.map(p=>({post:p.post||'PENDIENTE',time:p.start+'–'+p.end}));
+      lines=e.parts.map(p=>({post:postLabel(p.post||'PENDIENTE',names),color:p.post||'PENDIENTE',time:p.start+'–'+p.end}));
     }else if(e&&e.tipo){
       kind=TIPO_SHORT[e.tipo]||'BAJA';
       lines=[{post:TIPO_LABEL[e.tipo]||kind,time:''}];
@@ -372,7 +393,7 @@ function buildShareModel(year,month,days){ // month 1-12
   const workTxt=cells.filter(c=>c.lines.length&&c.kind!=='VAC'&&c.kind!=='PERM'&&c.kind!=='BAJA')
     .map(c=>c.day+': '+c.lines.map(l=>l.post+' '+l.time).join(' + ')).join('\n');
   const text='🛡️ Vigía · Mi cuadrante de '+title+'\n'+summary+'\n'+workTxt+(free.length?'\nLibres: '+free.join(', '):'');
-  return{year,month,title,ndays,startDow,rows,cells,svc,hrs,free,summary,text};
+  return{year,month,title,ndays,startDow,rows,cells,svc,hrs,free,summary,text,postNames:names};
 }
 function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
   ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
@@ -425,7 +446,7 @@ function drawShareImage(canvas,model,logo){
         ctx.fillText(l.time,x+CW/2,y+146);}
     }else{
       let yy=y+80;
-      for(const l of c.lines){const cc=SHARE_COLORS[l.post]||colr;ctx.fillStyle=cc.text;
+      for(const l of c.lines){const cc=SHARE_COLORS[l.color||l.post]||colr;ctx.fillStyle=cc.text;
         fitFont(ctx,l.post,CW-14,'900',27);ctx.fillText(l.post,x+CW/2,yy);
         ctx.fillStyle='#1f2937';fitFont(ctx,l.time,CW-14,'700',25);
         ctx.fillText(l.time,x+CW/2,yy+31);yy+=58;}
@@ -434,7 +455,8 @@ function drawShareImage(canvas,model,logo){
   }
   // Leyenda
   const ly=HEAD+DOWH+model.rows*(CH+GAP)+18;
-  const legend=[['GARITA','Garita'],['MOSTRADOR','Mostrador'],['SALA','Sala'],['RONDAS','Rondas'],
+  const pn=model.postNames||POST_NAMES_DEFAULT;
+  const legend=[['GARITA',pn.GARITA],['MOSTRADOR',pn.MOSTRADOR],['SALA',pn.SALA],['RONDAS',pn.RONDAS],
     ['LIBRE','Libre'],['VAC','Vacaciones'],['PERM','Permiso'],['BAJA','Baja']];
   let lx=M;ctx.textBaseline='middle';
   for(const[k,label]of legend){
@@ -451,99 +473,64 @@ function drawShareImage(canvas,model,logo){
   ctx.fillText('Vigía',W-M,ly+62);ctx.textAlign='left';ctx.textBaseline='alphabetic';
   return{width:W,height:H};
 }
-/* ---------- Foto: detección especializada de rejilla Securitas ---------- */
-function median(a){const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
-function defaultGeometry(W,H){return{x0:W*0.137,cw:W*0.0266,y0:H*0.31,rh:H*0.06,slope:0,xref:W*0.137,W,H};}
-function detectGrid(rgba,W,H,override){
-  const gray=new Float32Array(W*H),sat=new Float32Array(W*H);
-  for(let i=0;i<W*H;i++){const r=rgba[i*4],g=rgba[i*4+1],b=rgba[i*4+2];
-    gray[i]=0.299*r+0.587*g+0.114*b;sat[i]=(Math.max(r,g,b)>70)?Math.max(r,g,b)-Math.min(r,g,b):0;}
-  const II=new Float64Array((W+1)*(H+1));
-  for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){row+=gray[y*W+x];II[(y+1)*(W+1)+x+1]=II[y*(W+1)+x+1]+row;}}
-  const box=(x0,y0,x1,y1)=>{x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(W,x1);y1=Math.min(H,y1);
-    return (II[y1*(W+1)+x1]-II[y0*(W+1)+x1]-II[y1*(W+1)+x0]+II[y0*(W+1)+x0])/Math.max(1,(x1-x0)*(y1-y0));};
-  const R=Math.max(6,Math.round(W/85)),ink0=new Float32Array(W*H);
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++)
-    ink0[y*W+x]=Math.max(0,box(x-R,y-R,x+R,y+R)-gray[y*W+x]-8);
-  let slope=override?(override.slope||0):0,yband=Math.round(H*0.29);
-  if(!override){
-    const rp=new Float32Array(H);
-    for(let y=0;y<H;y++){let c=0;for(let x=0;x<W;x++)if(sat[y*W+x]>50)c++;rp[y]=c;}
-    let found=-1,bestSm=-1;
-    for(let y=Math.round(H*0.15);y<H*0.65;y++){let sm=0;for(let k=-7;k<=7;k++)sm+=rp[y+k]||0;
-      let bins=0;for(let b=0;b<10;b++){let c=0;
-        for(let yy=Math.max(0,y-10);yy<Math.min(H,y+10);yy++)for(let xx=Math.floor(b*W/10);xx<(b+1)*W/10;xx++)if(sat[yy*W+xx]>50)c++;
-        if(c>30)bins++;}
-      if(bins>=6&&sm/15>W*0.12&&sm>bestSm){bestSm=sm;found=y;}}
-    if(found<0)return{error:'No se ve la cabecera de días. Ajusta la rejilla a mano sobre la foto o sube el PDF.',geometry:defaultGeometry(W,H)};
-    yband=found;
-    const pts=[];
-    for(let x=Math.round(W*0.08);x<W*0.98;x+=Math.round(W/10)){
-      const ys=[];
-      for(let yy=Math.max(0,yband-25);yy<Math.min(H,yband+25);yy++)for(let xx=x;xx<Math.min(W,x+W/10);xx++)
-        if(sat[yy*W+xx]>50)ys.push(yy);
-      if(ys.length>40)pts.push([x+W/20,median(ys)]);
-    }
-    if(pts.length>2){const mx=pts.reduce((a,q)=>a+q[0],0)/pts.length,my=pts.reduce((a,q)=>a+q[1],0)/pts.length;
-      slope=pts.reduce((a,q)=>a+(q[0]-mx)*(q[1]-my),0)/Math.max(1,pts.reduce((a,q)=>a+(q[0]-mx)**2,0));}
-    slope=Math.max(-0.03,Math.min(0.03,slope));
-  }
-  const xref=override&&override.xref!=null?override.xref:W*0.137;
-  const ink=new Float32Array(W*H);
-  for(let x=0;x<W;x++){const sh=Math.round(slope*(x-xref));
-    for(let y=0;y<H;y++){const sy=y+sh;ink[y*W+x]=(sy>=0&&sy<H)?ink0[sy*W+x]:0;}}
-  const II2=new Float64Array((W+1)*(H+1));
-  for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){row+=ink[y*W+x];II2[(y+1)*(W+1)+x+1]=II2[y*(W+1)+x+1]+row;}}
-  const cellMean=(x0,y0,x1,y1)=>{x0=Math.max(0,Math.round(x0));y0=Math.max(0,Math.round(y0));
-    x1=Math.min(W,Math.round(x1));y1=Math.min(H,Math.round(y1));
-    return (II2[y1*(W+1)+x1]-II2[y0*(W+1)+x1]-II2[y1*(W+1)+x0]+II2[y0*(W+1)+x0])/Math.max(1,(x1-x0)*(y1-y0));};
-  function evaluate(x0,cw,y0,rh){
-    const V=[];
-    for(let ri=0;ri<7;ri++){V.push([]);
-      for(let d=0;d<31;d++)V[ri].push(cellMean(x0+d*cw+cw*0.14,y0+ri*rh+rh*0.1,x0+(d+1)*cw-cw*0.14,y0+(ri+1)*rh-rh*0.1));}
-    const S=[];
-    for(let ri=0;ri<7;ri++){S.push([]);
-      for(let d=0;d<31;d++){
-        const neigh=[];for(let j=Math.max(0,d-3);j<=Math.min(30,d+3);j++)if(j!==d)neigh.push(V[ri][j]);
-        const col=[];for(let j=0;j<7;j++)if(j!==ri)col.push(V[j][d]);
-        S[ri].push(Math.min(V[ri][d]-median(neigh),V[ri][d]-median(col)+1.5));
-      }}
-    const s4=S.slice(0,4).flat().sort((a,b)=>b-a);
-    const npos=s4.filter(v=>v>2.4).length;
-    const obj=s4.slice(0,20).reduce((a,b)=>a+b,0)-2*Math.max(0,npos-22);
-    return{obj,x0,cw,y0,rh,S};
-  }
-  let best=null;
-  const consider=(x0,cw,y0,rh)=>{
-    if(x0<0||cw<W*0.016||x0+31*cw>W*1.005||x0+31*cw<W*0.7||y0<0||y0+7*rh>H*1.03)return;
-    const e=evaluate(x0,cw,y0,rh);if(!best||e.obj>best.obj)best=e;
-  };
-  if(override){best=evaluate(override.x0,override.cw,override.y0,override.rh);}
-  else{
-    for(let x0=W*0.115;x0<W*0.165;x0+=W*0.004)
-     for(let cw=W*0.0245;cw<W*0.029;cw+=W*0.0007)
-      for(let y0=yband-4;y0<yband+H*0.035;y0+=3)
-       for(let rh=H*0.056;rh<H*0.076;rh+=2)consider(x0,cw,y0,rh);
-    if(best){const b={...best};
-      for(let x0=b.x0-W*0.004;x0<=b.x0+W*0.004;x0+=W*0.001)
-       for(let cw=b.cw-W*0.0007;cw<=b.cw+W*0.0007;cw+=W*0.0002)
-        for(let y0=b.y0-3;y0<=b.y0+3;y0+=1.5)
-         for(let rh=b.rh-2;rh<=b.rh+2;rh+=1)consider(x0,cw,y0,rh);
-    }
-  }
-  if(!best)return{error:'No se ha podido localizar la rejilla. Ajusta la rejilla a mano sobre la foto o sube el PDF.',geometry:defaultGeometry(W,H)};
-  const posts=['GARITA','MOSTRADOR','SALA','RONDAS'],cands=[];
-  for(let ri=0;ri<4;ri++)for(let d=0;d<31;d++){
-    const score=best.S[ri][d];
-    if(score>0.4||d<2)cands.push({post:posts[ri],day:d+1,score:Math.round(score*10)/10,uncertain:score<=2.4});
-  }
-  return{geometry:{x0:best.x0,cw:best.cw,y0:best.y0,rh:best.rh,slope,xref,W,H},candidates:cands,scores:best.S};
-}
 function validTimeRange(start,end){
   if(!/^\d{2}:\d{2}$/.test(start||'')||!/^\d{2}:\d{2}$/.test(end||''))return false;
   if(start==='00:00')return false;
   const h=hoursOf(start,end);return h>=2&&h<=16;
 }
+
+/* ---------- Avisos por calendario .ics (2-1-2027) ----------
+   Un evento por turno con dos avisos: la noche antes a las 21:00 y a las
+   05:00 del día del turno; si el turno empieza por la tarde/noche (o de
+   madrugada), el segundo aviso va 1 h antes del inicio. Horas flotantes
+   (hora local del móvil que lo importa) y alarmas relativas al inicio. */
+function icsEscape(s){return String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');}
+function icsStamp(y,m,d,hh,mm){
+  return y+String(m).padStart(2,'0')+String(d).padStart(2,'0')+'T'+String(hh).padStart(2,'0')+String(mm).padStart(2,'0')+'00';
+}
+function icsTrigger(minutesBefore){
+  const h=Math.floor(minutesBefore/60),m=minutesBefore%60;
+  return '-PT'+(h?h+'H':'')+(m?m+'M':'')||'-PT0M';
+}
+function buildICS(year,month,days,postNames,now){
+  const names=normalizePostNames(postNames);
+  const stamp=now?icsStamp(now.getFullYear(),now.getMonth()+1,now.getDate(),now.getHours(),now.getMinutes()):'20270101T000000';
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Vigia//Cuadrante//ES','CALSCALE:GREGORIAN','METHOD:PUBLISH',
+    'X-WR-CALNAME:Vigía · '+MONTHS[month-1]+' '+year];
+  let events=0;
+  for(const d of Object.keys(days||{}).map(Number).sort((a,b)=>a-b)){
+    const parts=(days[d]&&days[d].parts)||[];
+    parts.forEach((p,i)=>{
+      const[sh,sm]=p.start.split(':').map(Number),[eh,em]=p.end.split(':').map(Number);
+      const endNextDay=(eh*60+em)<=(sh*60+sm);
+      const endDate=new Date(year,month-1,d+(endNextDay?1:0));
+      const label=postLabel(p.post||'PENDIENTE',names);
+      const r=restTurn(d,p.post,p.start,p.end);
+      const restTxt=(!p.post||p.post==='PENDIENTE')?'Puesto pendiente de asignar'
+        :(r?('Descanso '+label+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+label+': —');
+      // Aviso noche antes 21:00 y aviso 05:00 (o 1 h antes si empieza tarde/madrugada)
+      const startMin=sh*60+sm;
+      const nightBefore=startMin+3*60; // de 21:00 del día anterior al inicio
+      const morning=(startMin>=5*60&&startMin<12*60)?startMin-5*60:60;
+      lines.push('BEGIN:VEVENT',
+        'UID:vigia-'+year+String(month).padStart(2,'0')+String(d).padStart(2,'0')+'-'+p.start.replace(':','')+'-'+(p.post||'PENDIENTE')+'-'+i+'@vigia',
+        'DTSTAMP:'+stamp,
+        'DTSTART:'+icsStamp(year,month,d,sh,sm),
+        'DTEND:'+icsStamp(endDate.getFullYear(),endDate.getMonth()+1,endDate.getDate(),eh,em),
+        'SUMMARY:'+icsEscape(label+' '+p.start+'–'+p.end),
+        'DESCRIPTION:'+icsEscape(restTxt+' · Vigía'),
+        'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Mañana trabajas: '+label+' '+p.start+'–'+p.end),
+        'TRIGGER:'+icsTrigger(nightBefore),'END:VALARM',
+        'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEscape('Hoy trabajas: '+label+' '+p.start+'–'+p.end+' · '+restTxt),
+        'TRIGGER:'+icsTrigger(morning),'END:VALARM',
+        'END:VEVENT');
+      events++;
+    });
+  }
+  lines.push('END:VCALENDAR');
+  return{ics:lines.join('\r\n')+'\r\n',events};
+}
+
 /* ---------- Estimador de nómina (lógica verificada feb-nov 2026) ----------
    Trabajo mes X se cobra en nómina X+1. Umbral ordinario = días activos × 5,335 h.
    Vacaciones no cuentan en el umbral; permiso retribuido sí cuenta como día activo
@@ -659,7 +646,7 @@ function estimatePayroll(opts){
       for(let i=0;paidNight.size<Math.min(480,durMin)&&i<durMin;i++)paidNight.add(i);
     }else mins.forEach((m,i)=>{if(m.night)paidNight.add(i);});
     // Radioscopia: manda la descripción SERVICIO-PRODUCTO si se leyó;
-    // sin descripción (cuadrante/foto), inferencia de siempre por puesto
+    // sin descripción (cuadrante PDF), inferencia de siempre por puesto
     const radio=(p.pluses&&typeof p.pluses.radioscopia==='boolean')
       ?p.pluses.radioscopia:(p.post==='GARITA'||p.post==='MOSTRADOR');
     if((!p.post||p.post==='PENDIENTE')&&!(p.pluses&&typeof p.pluses.radioscopia==='boolean'))pendingPosts++;
@@ -767,24 +754,28 @@ function estimatePayroll(opts){
 
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
+const POST_NAMES_LS='maz-post-names-v1';
+let postNames=normalizePostNames(null);
+try{postNames=normalizePostNames(JSON.parse(localStorage.getItem(POST_NAMES_LS)||'null'));}catch(e){}
+const pLabel=post=>postLabel(post||'PENDIENTE',postNames);
 const escHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDay=d=>d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
-function shiftText(parts){return parts.map(p=>p.post+' '+p.start+'–'+p.end).join(' + ');}
+function shiftText(parts){return parts.map(p=>pLabel(p.post)+' '+p.start+'–'+p.end).join(' + ');}
 function restText(day,parts){
   return parts.map(p=>{const r=restTurn(day,p.post,p.start,p.end);
     if(!p.post||p.post==='PENDIENTE')return 'Puesto pendiente de asignar';
-    return r?('Descanso '+p.post+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+p.post+': —';}).join(' · ');
+    return r?('Descanso '+pLabel(p.post)+(r.night?' (noche)':'')+': '+r.turn+'º turno'):'Descanso '+pLabel(p.post)+': —';}).join(' · ');
 }
 function render(){
   const now=new Date(),st=todayStatus(now,state.months);
   $('today-date').textContent=fmtDay(now).toUpperCase();
   if(st.kind==='work'){
-    $('today-post').textContent=st.parts.map(p=>p.post).join(' + ');
+    $('today-post').textContent=st.parts.map(p=>pLabel(p.post)).join(' + ');
     $('today-detail').textContent=shiftText(st.parts)+' · '+restText(now.getDate(),st.parts);
   }else if(st.kind==='absence'){$('today-post').textContent=TIPO_LABEL[st.tipo]||'AUSENCIA';
     $('today-detail').textContent=st.tipo==='vac'?'Hoy estás de vacaciones.':st.tipo==='permiso'?'Hoy tienes permiso retribuido.':'Hoy estás de baja.';}
   else if(st.kind==='free'){$('today-post').textContent='LIBRAS';$('today-detail').textContent='Hoy no trabajas.';}
-  else{$('today-post').textContent='SIN CUADRANTE';$('today-detail').textContent='Sin cuadrante cargado para '+st.month+' '+st.year+'. Sube el PDF o la foto de ese mes para ver tu puesto de hoy.';}
+  else{$('today-post').textContent='SIN CUADRANTE';$('today-detail').textContent='Sin cuadrante cargado para '+st.month+' '+st.year+'. Sube el PDF de tu orden de trabajo o cuadrante, el que te llega al correo personal, de ese mes para ver tu puesto de hoy.';}
   // Calendario
   const y=view.getFullYear(),m=view.getMonth(),vk=keyOf(view),vd=monthData(vk);
   $('month-title').textContent=MONTHS[m][0].toUpperCase()+MONTHS[m].slice(1)+' '+y;
@@ -795,7 +786,7 @@ function render(){
     const e=vd.days[d],isToday=(y===now.getFullYear()&&m===now.getMonth()&&d===now.getDate());
     let inner='<span class="dnum">'+d+'</span>';
     if(e&&e.parts.length){svc++;hrs+=e.parts.reduce((a,p)=>a+hoursOf(p.start,p.end),0);
-      inner+='<span class="dpost'+(e.parts.length===1&&e.parts[0].post==='SALA'?' sala':'')+'">'+e.parts.map(p=>p.post.slice(0,4)).join('+')+'</span><span class="dtime">'+e.parts[0].start+'–'+e.parts[e.parts.length-1].end+'</span>';}
+      inner+='<span class="dpost'+(e.parts.length===1&&e.parts[0].post==='SALA'?' sala':'')+'">'+e.parts.map(p=>escHtml(pLabel(p.post).slice(0,4).toUpperCase())).join('+')+'</span><span class="dtime">'+e.parts[0].start+'–'+e.parts[e.parts.length-1].end+'</span>';}
     else if(e&&e.tipo)inner+='<span class="dpost absence">'+(TIPO_SHORT[e.tipo]||e.tipo)+'</span>';
     html+='<button class="cell'+(e&&e.parts.length?' work'+(e.parts.length===1&&e.parts[0].post==='SALA'?' sala':''):e&&e.tipo?' absence':'')+(isToday?' today':'')+'" data-day="'+d+'">'+inner+'</button>';
   }
@@ -811,7 +802,7 @@ async function shareMonth(){
   if(!monthLoaded(vk)){status.textContent='Carga primero el cuadrante de este mes para poder compartirlo.';return;}
   status.textContent='Generando imagen del mes…';
   try{
-    const model=buildShareModel(y,m,monthData(vk).days);
+    const model=buildShareModel(y,m,monthData(vk).days,postNames);
     const logo=await new Promise(res=>{
       const img=new Image();let done=false;
       const fin=v=>{if(!done){done=true;res(v);}};
@@ -845,6 +836,32 @@ async function shareMonth(){
     status.textContent='No se pudo generar la imagen. Prueba de nuevo.';
   }
 }
+
+async function addCalendarAlerts(){
+  const y=view.getFullYear(),m=view.getMonth()+1,vk=keyOf(view);
+  const status=$('calendar-status');
+  if(!monthLoaded(vk)){status.textContent='Carga primero el cuadrante de este mes para añadir sus avisos al calendario.';return;}
+  const{ics,events}=buildICS(y,m,monthData(vk).days,postNames,new Date());
+  if(!events){status.textContent='Este mes no tiene turnos cargados: no hay avisos que añadir.';return;}
+  const fname='vigia-avisos-'+vk+'.ics';
+  const blob=new Blob([ics],{type:'text/calendar;charset=utf-8'});
+  const file=new File([blob],fname,{type:'text/calendar'});
+  const shareData={title:'Vigía · Avisos de '+MONTHS[m-1]+' '+y,files:[file]};
+  try{
+    if(navigator.canShare&&navigator.canShare(shareData)){
+      await navigator.share(shareData);
+      status.textContent='Archivo de avisos listo: ábrelo o impórtalo en Google Calendar y tendrás aviso la noche antes (21:00) y a las 05:00 de cada turno.';
+    }else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      status.textContent='Te he descargado '+fname+' con '+events+' turno(s). Ábrelo para importarlo en Google Calendar: aviso la noche antes (21:00) y a las 05:00 de cada turno.';
+    }
+  }catch(e){
+    if(e&&e.name==='AbortError'){status.textContent='Avisos cancelados.';return;}
+    status.textContent='No se pudo generar el archivo de avisos. Prueba de nuevo.';
+  }
+}
 let editingDay=null;
 function editDay(d){
   editingDay=d;const vk=keyOf(view),e=monthData(vk).days[d];
@@ -855,7 +872,7 @@ function editDay(d){
   $('editor').scrollIntoView({behavior:'smooth'});
 }
 function partRow(p,i){
-  const opts=['PENDIENTE',...POSTS].map(x=>'<option'+(x===p.post?' selected':'')+'>'+x+'</option>').join('');
+  const opts=['PENDIENTE',...POSTS].map(x=>'<option value="'+x+'"'+(x===p.post?' selected':'')+'>'+escHtml(pLabel(x))+'</option>').join('');
   return '<div class="part" data-i="'+i+'"><select class="p-post">'+opts+'</select>'+
     '<input class="p-start" type="time" value="'+p.start+'"><input class="p-end" type="time" value="'+p.end+'">'+
     '<button class="p-night" type="button">🌙 18–06</button><button class="p-del" type="button">✕</button></div>';
@@ -883,6 +900,17 @@ function wireEditor(){
   };
   $('free-day').onclick=()=>{const vk=keyOf(view);if(state.months[vk])delete state.months[vk].days[editingDay];save();$('editor').hidden=true;render();$('calendar').scrollIntoView({behavior:'smooth',block:'nearest'});};
   $('share-month').onclick=shareMonth;
+  const calBtn=$('calendar-ics');
+  if(calBtn)calBtn.onclick=addCalendarAlerts;
+  document.querySelectorAll('.post-name-input').forEach(inp=>{
+    inp.value=postNames[inp.dataset.post]===POST_NAMES_DEFAULT[inp.dataset.post]?'':postNames[inp.dataset.post];
+    inp.addEventListener('input',()=>{
+      postNames=normalizePostNames({...postNames,[inp.dataset.post]:inp.value});
+      try{localStorage.setItem(POST_NAMES_LS,JSON.stringify(postNames));}catch(e){}
+      render();
+    });
+  });
+
   $('prev-month').onclick=()=>{view.setMonth(view.getMonth()-1);$('editor').hidden=true;render();};
   $('next-month').onclick=()=>{view.setMonth(view.getMonth()+1);$('editor').hidden=true;render();};
   $('load-example').onclick=()=>{
@@ -962,7 +990,7 @@ function updateReviewTotals(){
   const el=$('review-totals');if(!el)return;
   const pend=rows.filter(cb=>cb.checked&&!cb.dataset.post).length;
   el.textContent='Seleccionado: '+days.size+' días · '+(Math.round(hrs*10)/10)+' horas'+(absTxt?' · '+absTxt:'')+
-    (pend?' · '+pend+' tramo(s) sin puesto (se guardarán como PENDIENTE)':'')+
+    (pend?' · '+pend+' tramo(s) sin puesto (se guardarán como '+pLabel('PENDIENTE')+')':'')+
     (invalid?' · ⚠️ '+invalid+' tramo(s) con hora imposible (ej. 00:00): corrige la hora o desmárcalo, no se guardará así.':'');
 }
 function showReview(res,sourceLabel){
@@ -972,7 +1000,7 @@ function showReview(res,sourceLabel){
   const mName=res.month?MONTHS[res.month-1]:MONTHS[view.getMonth()];
   const yr=res.year||view.getFullYear();
   let html='<p>'+sourceLabel+' · '+res.days.length+' días detectados. Desmarca lo que sobre; ⚠️ = dudoso, revísalo. Puedes corregir las horas.</p>';
-  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Con radioscopia ya viene puesto: 12 horas = GARITA (día o noche) y 8 horas = MOSTRADOR. Sin radioscopia solo tienes que elegir SALA o RONDAS. Lo que dejes sin tocar se guarda como <b>PENDIENTE</b> y lo puedes completar luego tocando el día, o subiendo la foto/PDF del cuadrante por puestos del mismo mes.</p>'+
+  if(res.source==='orden')html+='<p><b>Orden de trabajo:</b> trae días y horarios exactos, pero no el puesto. Con radioscopia ya viene puesto: 12 horas = '+escHtml(pLabel('GARITA'))+' (día o noche) y 8 horas = '+escHtml(pLabel('MOSTRADOR'))+'. Sin radioscopia solo tienes que elegir '+escHtml(pLabel('SALA'))+' o '+escHtml(pLabel('RONDAS'))+'. Lo que dejes sin tocar se guarda como <b>'+escHtml(pLabel('PENDIENTE'))+'</b> y lo puedes completar luego tocando el día, o subiendo el PDF del cuadrante por puestos del mismo mes.</p>'+
     '<p><b>Pluses:</b> se leen de la descripción «SERVICIO-PRODUCTO» de cada turno (con arma, radioscopia…) y alimentan el cálculo de nómina. Si una descripción no se reconoce, te la muestro tal cual para que indiques qué plus lleva; quedará guardado en tu móvil para la próxima vez.</p>';
   html+='<p id="review-totals"></p>';
   html+='<p class="row"><label>Mes <select id="review-month">'+MONTHS.map((mn,i)=>'<option value="'+(i+1)+'"'+(mn===mName?' selected':'')+'>'+mn+'</option>').join('')+'</select></label>'+
@@ -985,8 +1013,8 @@ function showReview(res,sourceLabel){
    for(const part of d.parts){
     const bad=!validTimeRange(part.start,part.end);
     const postBtns=res.source==='orden'
-      ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+x+'</button>').join('')+'</span>'
-      :part.post;
+      ?'<span class="post-btns">'+(part.choices||POSTS).map(x=>'<button type="button" class="post-btn'+(x===part.post?' sel':'')+'" data-post-btn="'+x+'">'+escHtml(pLabel(x))+'</button>').join('')+'</span>'
+      :escHtml(pLabel(part.post));
     const plusAttrs=part.desc?' data-desc="'+escHtml(part.desc)+'" data-arma="'+(part.pluses&&part.pluses.arma?'1':'0')+
       '" data-radio="'+(part.pluses&&part.pluses.radioscopia?'1':'0')+
       '" data-resp="'+(part.pluses&&part.pluses.responsable?'1':'0')+'"':'';
@@ -1087,12 +1115,11 @@ function wireImport(){
         if(res&&res.multi)showMonthPicker(res); // solo si hay más de un mes
         else showReview(res,'PDF leído');
       }
-      else await preparePhotoAlign(f);
+      else throw new Error('Solo se aceptan PDF: sube el PDF de tu orden de trabajo o cuadrante, el que te llega al correo personal.');
       $('import-status').textContent='';
     }catch(err){$('import-status').textContent='❌ '+err.message;}
     e.target.value='';
   });
-  wireAlign();
 }
 async function readPDF(file){
   if(!window.pdfjsLib)throw new Error('No se pudo cargar el lector PDF (¿sin conexión la primera vez?).');
@@ -1111,146 +1138,6 @@ async function readPDF(file){
   }
   return parsePDFPages(pagesItems,loadPlusMap());
 }
-let alignState=null;
-async function preparePhotoAlign(file){
-  const url=URL.createObjectURL(file);
-  const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url;});
-  const W=Math.min(1600,img.naturalWidth),H=Math.round(W*img.naturalHeight/img.naturalWidth);
-  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
-  const ctx=cv.getContext('2d');ctx.drawImage(img,0,0,W,H);
-  $('import-status').textContent='Buscando la rejilla de la tabla…';
-  await new Promise(r=>setTimeout(r,30));
-  const data=ctx.getImageData(0,0,W,H).data;
-  const det=detectGrid(data,W,H);
-  alignState={img,url,W,H,data,geom:det.geometry||defaultGeometry(W,H)};
-  $('align-img').src=url;
-  $('align').hidden=false;$('review').hidden=true;
-  $('import-status').textContent=det.error?('⚠️ '+det.error):'Rejilla detectada. Comprueba que encaja y pulsa «Leer con esta rejilla».';
-  syncAlignUI();
-  $('align').scrollIntoView({behavior:'smooth'});
-}
-function syncAlignUI(){
-  if(!alignState)return;const g=alignState.geom,W=alignState.W,H=alignState.H;
-  $('align-x').value=g.x0/W*100;$('align-y').value=g.y0/H*100;
-  $('align-w').value=31*g.cw/W*100;$('align-h').value=7*g.rh/H*100;
-  $('align-slope').value=Math.atan(g.slope||0)*180/Math.PI;
-  drawAlign();
-}
-function drawAlign(){
-  if(!alignState)return;const g=alignState.geom,W=alignState.W,H=alignState.H;
-  const wrap=$('align-wrap'),cv=$('align-canvas');
-  const dw=wrap.clientWidth,dh=wrap.clientHeight;if(!dw||!dh)return;
-  const dpr=window.devicePixelRatio||1;cv.width=dw*dpr;cv.height=dh*dpr;
-  const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,dw,dh);
-  const X=x=>x/W*dw,Y=(x,y)=>(y+(g.slope||0)*(x-g.xref))/H*dh;
-  c.fillStyle='rgba(212,175,55,0.13)';
-  c.beginPath();
-  c.moveTo(X(g.x0),Y(g.x0,g.y0));c.lineTo(X(g.x0+31*g.cw),Y(g.x0+31*g.cw,g.y0));
-  c.lineTo(X(g.x0+31*g.cw),Y(g.x0+31*g.cw,g.y0+4*g.rh));c.lineTo(X(g.x0),Y(g.x0,g.y0+4*g.rh));
-  c.closePath();c.fill();
-  c.strokeStyle='rgba(255,60,60,0.95)';c.lineWidth=1.4;
-  for(let d=0;d<=31;d++){const x=g.x0+d*g.cw;
-    c.beginPath();c.moveTo(X(x),Y(x,g.y0));c.lineTo(X(x),Y(x,g.y0+7*g.rh));c.stroke();}
-  const labels=['GARITA','MOSTRADOR','SALA','RONDAS'];
-  c.font='bold 10px system-ui';c.fillStyle='#ff3c3c';
-  for(let r=0;r<=7;r++){const y=g.y0+r*g.rh;
-    c.lineWidth=r<=4?1.8:1;c.strokeStyle=r<=4?'rgba(255,60,60,0.95)':'rgba(255,60,60,0.45)';
-    c.beginPath();c.moveTo(X(g.x0),Y(g.x0,y));c.lineTo(X(g.x0+31*g.cw),Y(g.x0+31*g.cw,y));c.stroke();
-    if(r<4)c.fillText(labels[r],Math.max(2,X(g.x0)-62),Y(g.x0,y+g.rh/2)+3);}
-  c.fillStyle='#fff';
-  for(let d=0;d<31;d+=1){const x=g.x0+(d+0.5)*g.cw;
-    c.fillText(String(d+1),X(x)-4,Y(x,g.y0)-3);}
-  const corners={nw:[g.x0,g.y0],ne:[g.x0+31*g.cw,g.y0],sw:[g.x0,g.y0+7*g.rh],se:[g.x0+31*g.cw,g.y0+7*g.rh]};
-  document.querySelectorAll('.handle').forEach(h=>{
-    const[x,y]=corners[h.dataset.h];
-    h.style.left=X(x)+'px';h.style.top=Y(x,y)+'px';});
-}
-function wireAlign(){
-  const fromSliders=()=>{if(!alignState)return;const g=alignState.geom,W=alignState.W,H=alignState.H;
-    g.x0=+$('align-x').value/100*W;g.y0=+$('align-y').value/100*H;
-    g.cw=+$('align-w').value/100*W/31;g.rh=+$('align-h').value/100*H/7;
-    g.slope=Math.tan(+$('align-slope').value*Math.PI/180);g.xref=g.x0;
-    drawAlign();};
-  ['align-x','align-y','align-w','align-h','align-slope'].forEach(id=>$(id).addEventListener('input',fromSliders));
-  window.addEventListener('resize',drawAlign);
-  const wrap=$('align-wrap');let drag=null;
-  wrap.addEventListener('pointerdown',e=>{
-    if(!alignState)return;
-    const r=wrap.getBoundingClientRect();
-    drag={h:e.target.classList.contains('handle')?e.target.dataset.h:'move',
-      px:e.clientX,py:e.clientY,geom:{...alignState.geom},rw:r.width,rhPx:r.height};
-    wrap.setPointerCapture(e.pointerId);e.preventDefault();
-  });
-  wrap.addEventListener('pointermove',e=>{
-    if(!drag||!alignState)return;const g=alignState.geom,o=drag.geom;
-    const dx=(e.clientX-drag.px)/drag.rw*alignState.W,dy=(e.clientY-drag.py)/drag.rhPx*alignState.H;
-    const right=o.x0+31*o.cw,bottom=o.y0+7*o.rh;
-    if(drag.h==='move'){g.x0=o.x0+dx;g.y0=o.y0+dy;}
-    else{
-      if(drag.h.includes('w')){g.x0=o.x0+dx;g.cw=(right-g.x0)/31;}
-      if(drag.h.includes('e')){g.cw=(right+dx-o.x0)/31;}
-      if(drag.h.includes('n')){g.y0=o.y0+dy;g.rh=(bottom-g.y0)/7;}
-      if(drag.h.includes('s')){g.rh=(bottom+dy-o.y0)/7;}
-    }
-    g.cw=Math.max(alignState.W*0.012,g.cw);g.rh=Math.max(alignState.H*0.02,g.rh);
-    g.xref=g.x0;syncAlignUI();
-  });
-  const end=()=>{drag=null;};
-  wrap.addEventListener('pointerup',end);wrap.addEventListener('pointercancel',end);
-  $('align-cancel').onclick=()=>{$('align').hidden=true;
-    if(alignState)URL.revokeObjectURL(alignState.url);alignState=null;$('import-status').textContent='';};
-  $('align-read').onclick=async()=>{
-    if(!alignState)return;
-    $('align-read').disabled=true;
-    try{showReview(await ocrPhoto(),'Foto leída');$('align').hidden=true;}
-    catch(err){$('import-status').textContent='❌ '+err.message;}
-    $('align-read').disabled=false;
-  };
-}
-async function ocrPhoto(){
-  const{img,W,H,data,geom}=alignState;
-  const det=detectGrid(data,W,H,geom);
-  const g=det.geometry,scale=img.naturalWidth/W;
-  const byDay={};let worker=null;
-  if(window.Tesseract&&det.candidates.length<=50){try{worker=await Tesseract.createWorker('eng');await worker.setParameters({tessedit_char_whitelist:'0123456789:.',tessedit_pageseg_mode:'6'});}catch(e){}}
-  for(const c of det.candidates){
-    let start=DEFAULT_TIMES[c.post][0],end=DEFAULT_TIMES[c.post][1],ocr=false,invalid=false;
-    if(worker){
-      try{
-        $('import-status').textContent='Leyendo horas de '+c.post+' día '+c.day+'…';
-        const ri=['GARITA','MOSTRADOR','SALA','RONDAS'].indexOf(c.post);
-        const cx=(g.x0+(c.day-1)*g.cw)*scale,cy=(g.y0+ri*g.rh+g.slope*((g.x0+(c.day-1)*g.cw)-g.xref))*scale;
-        const cell=document.createElement('canvas');
-        cell.width=Math.round(g.cw*scale*3);cell.height=Math.round(g.rh*scale*3);
-        const cctx=cell.getContext('2d');cctx.filter='grayscale(1) contrast(1.4)';
-        cctx.drawImage(img,cx,cy,g.cw*scale,g.rh*scale,0,0,cell.width,cell.height);
-        const{data:ocrData}=await worker.recognize(cell);
-        let raw=[...(ocrData.text||'').matchAll(/(\d{1,2})[:.](\d{2})/g)];
-        if(raw.length<2){const loose=[...(ocrData.text||'').matchAll(/(?<![\d:.])(\d{1,2})(\d{2})(?![\d])/g)];
-          if(loose.length>raw.length)raw=loose;}
-        const times=raw
-          .map(m=>[+m[1],+m[2]]).filter(t=>t[0]<24&&t[1]<60)
-          .map(t=>{let hh=t[0],mm=t[1]<15?0:t[1]<45?30:0;if(t[1]>=45)hh=(hh+1)%24;
-            return String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');});
-        if(times.length>=2){start=times[0];end=times[times.length-1];ocr=true;}
-        else if(times.length===1){ocr=true;
-          if(times[0]===DEFAULT_TIMES[c.post][1])start=DEFAULT_TIMES[c.post][0];
-          else start=times[0];}
-        if(ocr&&start!=='00:00'&&Math.abs(+start.slice(0,2)- +DEFAULT_TIMES[c.post][0].slice(0,2))<=1&&start.slice(3)==='00'&&end===DEFAULT_TIMES[c.post][1])start=DEFAULT_TIMES[c.post][0];
-        if(ocr&&!validTimeRange(start,end))invalid=true;
-      }catch(e){}
-    }
-    if(worker&&!ocr&&c.uncertain)continue; // dudoso sin horas = falso positivo; fuerte sin OCR se queda ⚠️
-    (byDay[c.day]=byDay[c.day]||[]).push({post:c.post,start,end,uncertain:c.uncertain||invalid||(worker&&!ocr),score:c.score});
-  }
-  if(worker)await worker.terminate();
-  $('import-status').textContent='';
-  const days=Object.keys(byDay).map(Number).sort((x,y)=>x-y)
-    .map(day=>({day,parts:byDay[day].sort((x,y)=>x.start.localeCompare(y.start))}));
-  if(!days.length)return{error:'No se detectó ningún servicio con esa rejilla. Reajústala sobre la tabla o sube el PDF.'};
-  return{month:null,year:null,days,photo:true};
-}
-
 /* ---------- UI estimador nómina ---------- */
 const PAY_LS='maz-payroll-v1';
 let paySettings={hire:'',quinquenios:0,irpf:12.5,noct:null,vac:0,permiso:0,sindicato:14,
@@ -1306,7 +1193,7 @@ function renderPayroll(){
     est.totalHours+' h trabajadas, umbral '+est.threshold+' h ('+est.activeDays+' días activos × 5,335), '+
     '<b>'+est.extraHours+' h extras</b>'+(est.noctHours?', '+est.noctHours+' h nocturnas':'')+
     (est.plusDescParts?' · pluses leídos de la orden: '+(est.armaRatio===1?'con arma':est.armaRatio===0?'sin arma':'con arma '+est.armaHours+' h')+', '+est.radioHours+' h de radioscopia':'')+
-    (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto PENDIENTE: radioscopia no contada en ellos':'')+
+    (est.pendingPosts?' · ⚠️ '+est.pendingPosts+' tramo(s) con puesto '+escHtml(pLabel('PENDIENTE'))+': radioscopia no contada en ellos':'')+
     (est.permiso?' · '+est.permiso+' día(s) de permiso retribuido marcados ('+est.permisoHours+' h a 7 h/día, incluidas en el salario base; sin peligrosidad esos días)':'')+'</p>'+
     '<div class="pay-grid">'+
     '<div class="pay-box">Bruto<b>'+eur(est.gross)+'</b></div>'+
@@ -1403,4 +1290,4 @@ document.addEventListener('DOMContentLoaded',()=>{
   wireEditor();wireImport();wirePayroll();render();
 });
 }
-if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,detectGrid,defaultGeometry,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT,detectPluses,plusDescKey,PLUS_LABEL};
+if(typeof module!=='undefined')module.exports={parseItems,parseWorkOrder,isWorkOrder,parsePDFPages,monthSummary,mergeImportedMonth,restTurn,todayStatus,absenceCounts,NIGHT_TABLE,DAY_TABLE,validTimeRange,estimatePayroll,payConstants,isFestiveDate,seniorityFromHire,buildShareModel,drawShareImage,SHARE_COLORS,trialStatus,TRIAL_EXPIRES,TRIAL_CONTACT,detectPluses,plusDescKey,PLUS_LABEL,POST_KEYS,POST_NAMES_DEFAULT,normalizePostNames,postLabel,buildICS};
