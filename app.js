@@ -773,14 +773,26 @@ function estimateForMonth(year,month,days,s,absOverride){
     plusServicioHora:+s.plusHora||0,responsableEquipo:!!s.responsable});
 }
 /* Histórico: una fila por mes importado + totales del año pedido.
-   Vacaciones restantes = días/año (ajuste editable) − disfrutadas
-   detectadas en los meses importados de ese año. Día personal: contador
-   manual (la orden no lo distingue del resto de permisos). */
-function historicoSummary(months,year,s){
+   Un solo camino de cálculo: cada mes se estima con estimateForMonth y
+   los mismos ajustes guardados que el estimador principal. El mes en
+   pantalla (current={key,est}) usa tal cual la estimación ya calculada
+   arriba, con sus datos editados en la app (vacaciones/permiso a mano,
+   turnos corregidos): el mes en curso puede tener cambios que la orden
+   de Securitas aún no refleja. Los demás meses salen de su orden
+   importada, ya actualizada. Sin esto, enero 2027 editado a 160 h con
+   8 días de permiso a mano daba 1.745,22 € arriba y 1.799,38 € en el
+   acumulado (el histórico contaba 0 permisos: +54,16 € de peligrosidad
+   variable y sus prorrateos).
+   Vacaciones restantes = días/año (ajuste editable) − disfrutadas.
+   Día personal: contador manual (la orden no lo distingue del resto). */
+function historicoSummary(months,year,s,current){
   s=s||{};const vacAno=s.vacAno!=null?+s.vacAno:31;
   const rows=Object.keys(months||{}).sort().map(k=>{
     const[y,m]=k.split('-').map(Number),days=(months[k]||{}).days||{};
-    const est=estimateForMonth(y,m,days,s),det=absenceCounts(days);
+    const isCurrent=!!(current&&current.key===k&&current.est);
+    const est=isCurrent?current.est:estimateForMonth(y,m,days,s);
+    const det=isCurrent?{vac:est.vacaciones,permiso:est.permiso,baja:est.baja}
+      :absenceCounts(days);
     return{key:k,year:y,month:m,hours:est.totalHours,extraHours:est.extraHours,
       festHours:est.festHours,noctHours:est.noctHours,vac:det.vac,
       permiso:det.permiso,baja:det.baja,net:est.net};
@@ -1264,7 +1276,13 @@ function renderPayroll(){
 function renderHistorico(currentEst){
   const box=$('hist-summary');if(!box)return;
   const y=view.getFullYear(),m=view.getMonth()+1;
-  const h=historicoSummary(state.months,y,paySettings);
+  // Mismos ajustes efectivos que el estimador (incl. nocturnidad del campo)
+  // y, para el mes en pantalla, su estimación ya calculada con los datos
+  // editados: un solo cálculo, ningún número distinto arriba y abajo.
+  const effSettings={...paySettings,
+    noct:paySettings.noct!=null?paySettings.noct:+($('pay-noct')||{}).value};
+  const h=historicoSummary(state.months,y,effSettings,
+    currentEst?{key:keyOf(view),est:currentEst}:null);
   const netoTxt=h.monthsInYear?eur(h.netYear):'—';
   box.innerHTML='<div class="pay-grid">'+
     '<div class="pay-box">Horas extras '+y+'<b>'+h.extraHoursYear+' h</b></div>'+
@@ -1281,7 +1299,7 @@ function renderHistorico(currentEst){
     h.rows.map(r=>'<tr'+(r.year===y&&r.month===m?' class="total"':'')+'><td>'+MONTHS[r.month-1]+' '+r.year+'</td><td>'+num(r.hours)+'</td><td>'+num(r.extraHours)+'</td><td>'+num(r.festHours)+' h</td><td>'+num(r.noctHours)+' h</td><td>'+r.vac+'</td><td>'+r.permiso+'</td><td>'+eur(r.net)+'</td></tr>').join('')+
     '</table></div>'+
     (h.rows.length===1?'<p><small>Solo hay un mes importado: importa más meses (o la orden histórica completa) para ver tu año entero.</small></p>':'')+
-    '<p><small>Neto estimado con tus ajustes actuales; vacaciones y permiso, los detectados en la orden de cada mes.</small></p>';
+    '<p><small>Neto estimado con tus ajustes actuales y el mismo cálculo que «¿Cuánto voy a cobrar?»: el mes en pantalla, con tus datos editados; los demás, según su orden importada.</small></p>';
 }
 function wirePayroll(){
   $('pay-hire').value=paySettings.hire||'';$('pay-quinquenios').value=paySettings.quinquenios;
